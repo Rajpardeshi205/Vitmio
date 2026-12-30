@@ -23,8 +23,19 @@
     - role: ebs
       tags: ebs
 
+    - role: aws_load_balancer_controller
+      tags: alb_controller
+
+    - role: secrets_store_csi
+      tags: secrets_store_csi
+
+    - role: metrics_server
+      tags: metrics_server
+
+    - role: prometheus
+      tags: prometheus
+
   post_tasks:
-    - name: Display Setup Completion Message
+    - name: Display Configuration Status
       ansible.builtin.debug:
-        msg: "Vitmio Bastion Server Configuration Completed Successfully."
-      tags: always
+        msg: "Vitmio Bastion and EKS components configured successfully"

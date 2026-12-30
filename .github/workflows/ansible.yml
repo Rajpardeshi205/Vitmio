@@ -22,6 +22,7 @@ jobs:
       AWS_REGION: ${{ vars.AWS_REGION }}
       ANSIBLE_SSM_BUCKET: ${{ vars.ANSIBLE_SSM_BUCKET }}
       ANSIBLE_CONFIG: ${{ github.workspace }}/ansible/ansible.cfg
+      PROMETHEUS_CHART_VERSION: ${{ vars.PROMETHEUS_CHART_VERSION }}
 
     steps:
       - name: Checkout Repository

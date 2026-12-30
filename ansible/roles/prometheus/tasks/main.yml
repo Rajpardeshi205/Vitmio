@@ -1,0 +1,89 @@
+---
+- name: Validate Prometheus Chart Version
+  ansible.builtin.assert:
+    that:
+      - prometheus_chart_version | length > 0
+    fail_msg: "PROMETHEUS_CHART_VERSION must be configured"
+
+- name: Copy Prometheus Configuration
+  ansible.builtin.copy:
+    src: "{{ prometheus_values_source }}"
+    dest: "{{ prometheus_values_destination }}"
+    owner: ubuntu
+    group: ubuntu
+    mode: "0644"
+
+- name: Add Prometheus Helm Repository
+  ansible.builtin.command:
+    argv:
+      - helm
+      - repo
+      - add
+      - prometheus-community
+      - "{{ prometheus_helm_repo }}"
+      - --force-update
+  become_user: ubuntu
+  environment:
+    HOME: /home/ubuntu
+    KUBECONFIG: /home/ubuntu/.kube/config
+  changed_when: false
+
+- name: Update Helm Repositories
+  ansible.builtin.command:
+    cmd: helm repo update
+  become_user: ubuntu
+  environment:
+    HOME: /home/ubuntu
+    KUBECONFIG: /home/ubuntu/.kube/config
+  changed_when: false
+
+- name: Install Prometheus Monitoring Stack
+  ansible.builtin.command:
+    argv:
+      - helm
+      - upgrade
+      - --install
+      - "{{ prometheus_release_name }}"
+      - prometheus-community/kube-prometheus-stack
+      - --namespace
+      - "{{ monitoring_namespace }}"
+      - --create-namespace
+      - --version
+      - "{{ prometheus_chart_version }}"
+      - --values
+      - "{{ prometheus_values_destination }}"
+      - --wait
+      - --timeout
+      - 15m
+  become_user: ubuntu
+  environment:
+    HOME: /home/ubuntu
+    KUBECONFIG: /home/ubuntu/.kube/config
+
+- name: Verify Monitoring Pods
+  ansible.builtin.command:
+    cmd: kubectl get pods -n {{ monitoring_namespace }}
+  become_user: ubuntu
+  environment:
+    HOME: /home/ubuntu
+    KUBECONFIG: /home/ubuntu/.kube/config
+  register: monitoring_pods
+  changed_when: false
+
+- name: Display Monitoring Pods
+  ansible.builtin.debug:
+    var: monitoring_pods.stdout_lines
+
+- name: Verify Monitoring Services
+  ansible.builtin.command:
+    cmd: kubectl get services -n {{ monitoring_namespace }}
+  become_user: ubuntu
+  environment:
+    HOME: /home/ubuntu
+    KUBECONFIG: /home/ubuntu/.kube/config
+  register: monitoring_services
+  changed_when: false
+
+- name: Display Monitoring Services
+  ansible.builtin.debug:
+    var: monitoring_services.stdout_lines

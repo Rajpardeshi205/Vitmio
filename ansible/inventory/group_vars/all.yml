@@ -42,3 +42,25 @@ database_schema_destination: /opt/vitmio/schema.sql
 
 # Application Database User
 database_app_user: vitmio_app
+
+vpc_id: "{{ lookup('env', 'VPC_ID') }}"
+
+alb_controller_chart_version: "1.13.3"
+
+kubernetes_user: ubuntu
+
+kubernetes_config: /home/ubuntu/.kube/config
+
+# Monitoring Configuration
+
+monitoring_namespace: monitoring
+
+prometheus_release_name: prometheus
+
+prometheus_helm_repo: https://prometheus-community.github.io/helm-charts
+
+prometheus_chart_version: "{{ lookup('env', 'PROMETHEUS_CHART_VERSION') }}"
+
+prometheus_values_source: "{{ playbook_dir }}/../../monitoring/prometheus/values.yml"
+
+prometheus_values_destination: /opt/vitmio/prometheus-values.yml

@@ -1,0 +1,58 @@
+---
+- name: Add Secrets Store CSI Helm Repository
+  ansible.builtin.command:
+    cmd: >
+      helm repo add secrets-store-csi-driver
+      https://kubernetes-sigs.github.io/secrets-store-csi-driver/charts
+      --force-update
+  become_user: "{{ kubernetes_user }}"
+
+- name: Add AWS Secrets Provider Repository
+  ansible.builtin.command:
+    cmd: >
+      helm repo add aws-secrets-manager
+      https://aws.github.io/secrets-store-csi-driver-provider-aws
+      --force-update
+  become_user: "{{ kubernetes_user }}"
+
+- name: Update Helm Repositories
+  ansible.builtin.command:
+    cmd: helm repo update
+  become_user: "{{ kubernetes_user }}"
+
+- name: Install Secrets Store CSI Driver
+  ansible.builtin.command:
+    cmd: >
+      helm upgrade --install
+      csi-secrets-store
+      secrets-store-csi-driver/secrets-store-csi-driver
+      --namespace kube-system
+      --set syncSecret.enabled=true
+      --set enableSecretRotation=true
+      --wait
+      --timeout 10m
+  become_user: "{{ kubernetes_user }}"
+  environment:
+    KUBECONFIG: "{{ kubernetes_config }}"
+
+- name: Install AWS Secrets Provider
+  ansible.builtin.command:
+    cmd: >
+      helm upgrade --install
+      secrets-provider-aws
+      aws-secrets-manager/secrets-store-csi-driver-provider-aws
+      --namespace kube-system
+      --set secrets-store-csi-driver.install=false
+      --wait
+      --timeout 10m
+  become_user: "{{ kubernetes_user }}"
+  environment:
+    KUBECONFIG: "{{ kubernetes_config }}"
+
+- name: Verify Secrets Store CSI Driver
+  ansible.builtin.command:
+    cmd: kubectl get csidriver secrets-store.csi.k8s.io
+  become_user: "{{ kubernetes_user }}"
+  environment:
+    KUBECONFIG: "{{ kubernetes_config }}"
+  changed_when: false

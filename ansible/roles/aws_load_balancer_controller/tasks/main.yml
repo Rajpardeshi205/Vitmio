@@ -1,0 +1,51 @@
+---
+- name: Verify VPC ID
+  ansible.builtin.assert:
+    that:
+      - vpc_id | length > 0
+    fail_msg: "VPC ID is required"
+
+- name: Add AWS EKS Helm Repository
+  ansible.builtin.command:
+    cmd: >
+      helm repo add eks
+      https://aws.github.io/eks-charts
+      --force-update
+  become_user: "{{ kubernetes_user }}"
+
+- name: Update Helm Repositories
+  ansible.builtin.command:
+    cmd: helm repo update
+  become_user: "{{ kubernetes_user }}"
+
+- name: Install AWS Load Balancer Controller
+  ansible.builtin.command:
+    cmd: >
+      helm upgrade --install
+      aws-load-balancer-controller
+      eks/aws-load-balancer-controller
+      --namespace kube-system
+      --version {{ alb_controller_chart_version }}
+      --set clusterName={{ eks_cluster_name }}
+      --set region={{ aws_region }}
+      --set vpcId={{ vpc_id }}
+      --set serviceAccount.create=true
+      --set serviceAccount.name=aws-load-balancer-controller
+      --set replicaCount=2
+      --wait
+      --timeout 10m
+  become_user: "{{ kubernetes_user }}"
+  environment:
+    KUBECONFIG: "{{ kubernetes_config }}"
+
+- name: Verify AWS Load Balancer Controller
+  ansible.builtin.command:
+    cmd: >
+      kubectl rollout status
+      deployment/aws-load-balancer-controller
+      -n kube-system
+      --timeout=300s
+  become_user: "{{ kubernetes_user }}"
+  environment:
+    KUBECONFIG: "{{ kubernetes_config }}"
+  changed_when: false

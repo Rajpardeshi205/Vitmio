@@ -1,0 +1,50 @@
+---
+- name: Add Metrics Server Helm Repository
+  ansible.builtin.command:
+    cmd: >
+      helm repo add metrics-server
+      https://kubernetes-sigs.github.io/metrics-server/
+      --force-update
+  become_user: "{{ kubernetes_user }}"
+
+- name: Update Helm Repositories
+  ansible.builtin.command:
+    cmd: helm repo update
+  become_user: "{{ kubernetes_user }}"
+
+- name: Install Metrics Server
+  ansible.builtin.command:
+    cmd: >
+      helm upgrade --install
+      metrics-server
+      metrics-server/metrics-server
+      --namespace kube-system
+      --wait
+      --timeout 10m
+  become_user: "{{ kubernetes_user }}"
+  environment:
+    KUBECONFIG: "{{ kubernetes_config }}"
+
+- name: Verify Metrics Server Deployment
+  ansible.builtin.command:
+    cmd: >
+      kubectl rollout status
+      deployment/metrics-server
+      -n kube-system
+      --timeout=300s
+  become_user: "{{ kubernetes_user }}"
+  environment:
+    KUBECONFIG: "{{ kubernetes_config }}"
+  changed_when: false
+
+- name: Verify Kubernetes Metrics API
+  ansible.builtin.command:
+    cmd: kubectl get --raw /apis/metrics.k8s.io/v1beta1/nodes
+  become_user: "{{ kubernetes_user }}"
+  environment:
+    KUBECONFIG: "{{ kubernetes_config }}"
+  register: metrics_result
+  until: metrics_result.rc == 0
+  retries: 20
+  delay: 15
+  changed_when: false
