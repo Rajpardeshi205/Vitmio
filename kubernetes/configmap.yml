@@ -16,5 +16,5 @@ data:
   AWS_REGION: "us-east-1"
   S3_BUCKET: "${S3_BUCKET_NAME}"
 
-  BACKEND_HOST: "backend"
-  BACKEND_PORT: "3000"
+BACKEND_HOST: backend.vitmio.svc.cluster.local
+BACKEND_PORT: "3000"
