@@ -176,3 +176,24 @@ resource "aws_iam_role_policy" "bastion_eks" {
     }]
   })
 }
+
+resource "aws_iam_role_policy" "bastion_alb_health" {
+  name = "${var.project_name}-bastion-alb-health"
+  role = aws_iam_role.bastion.name
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+
+    Statement = [
+      {
+        Effect = "Allow"
+
+        Action = [
+          "elasticloadbalancing:DescribeTargetHealth"
+        ]
+
+        Resource = "*"
+      }
+    ]
+  })
+}
