@@ -1,0 +1,95 @@
+{
+    "family": "vitmio-backend",
+    "networkMode": "awsvpc",
+    "requiresCompatibilities": [
+        "EC2"
+    ],
+    "cpu": "256",
+    "memory": "512",
+    "executionRoleArn": "${ECS_EXECUTION_ROLE_ARN}",
+    "taskRoleArn": "${ECS_TASK_ROLE_ARN}",
+    "runtimePlatform": {
+        "cpuArchitecture": "X86_64",
+        "operatingSystemFamily": "LINUX"
+    },
+    "containerDefinitions": [
+        {
+            "name": "backend",
+            "image": "${BACKEND_ECR_URL}:${IMAGE_TAG}",
+            "essential": true,
+            "cpu": 256,
+            "memory": 512,
+            "portMappings": [
+                {
+                    "containerPort": 3000,
+                    "hostPort": 3000,
+                    "protocol": "tcp"
+                }
+            ],
+            "environment": [
+                {
+                    "name": "NODE_ENV",
+                    "value": "production"
+                },
+                {
+                    "name": "DB_HOST",
+                    "value": "${RDS_ADDRESS}"
+                },
+                {
+                    "name": "DB_PORT",
+                    "value": "3306"
+                },
+                {
+                    "name": "DB_NAME",
+                    "value": "vitmio"
+                },
+                {
+                    "name": "DB_CA",
+                    "value": "/certs/global-bundle.pem"
+                },
+                {
+                    "name": "AWS_REGION",
+                    "value": "us-east-1"
+                },
+                {
+                    "name": "S3_BUCKET",
+                    "value": "${S3_BUCKET_NAME}"
+                }
+            ],
+            "secrets": [
+                {
+                    "name": "DB_USER",
+                    "valueFrom": "${RDS_APP_SECRET_ARN}:username::"
+                },
+                {
+                    "name": "DB_PASSWORD",
+                    "valueFrom": "${RDS_APP_SECRET_ARN}:password::"
+                },
+                {
+                    "name": "RAZORPAY_KEY_ID",
+                    "valueFrom": "${APP_SECRET_ARN}:RAZORPAY_KEY_ID::"
+                },
+                {
+                    "name": "RAZORPAY_KEY_SECRET",
+                    "valueFrom": "${APP_SECRET_ARN}:RAZORPAY_KEY_SECRET::"
+                },
+                {
+                    "name": "RAZORPAY_WEBHOOK_SECRET",
+                    "valueFrom": "${APP_SECRET_ARN}:RAZORPAY_WEBHOOK_SECRET::"
+                },
+                {
+                    "name": "ADMIN_API_KEY",
+                    "valueFrom": "${APP_SECRET_ARN}:ADMIN_API_KEY::"
+                }
+            ],
+            "logConfiguration": {
+                "logDriver": "awslogs",
+                "options": {
+                    "awslogs-group": "/ecs/vitmio/backend",
+                    "awslogs-region": "us-east-1",
+                    "awslogs-stream-prefix": "backend"
+                }
+            }
+        }
+    ]
+}

@@ -1,12 +1,38 @@
-node_modules
-dist
+# Node.js
+node_modules/
+dist/
+
+# Environment Variables
 .env
+.env.*
+!.env.example
+
+# Private Keys
 *.pem
+*.key
+
 # Terraform
-**/.terraform/*
+**/.terraform/
 *.tfstate
 *.tfstate.*
 *.tfvars
+*.tfvars.json
 *.tfplan
 crash.log
 crash.*.log
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+
+# Ansible
+*.retry
+.vault_pass
+.vault_password
+
+# Logs
+*.log
+
+# Operating System
+.DS_Store
+Thumbs.db

@@ -165,3 +165,29 @@ output "frontend_log_group_name" {
 output "backend_log_group_name" {
   value = module.cloudwatch.backend_log_group_name
 }
+
+output "ecs_execution_role_arn" {
+  value = module.iam.ecs_execution_role_arn
+}
+
+output "ecs_task_role_arn" {
+  value = module.iam.ecs_task_role_arn
+}
+
+# VPC Configuration
+output "vpc_id" {
+  value = module.vpc.vpc_id
+}
+
+output "private_app_subnet_ids" {
+  value = module.vpc.private_app_subnet_ids
+}
+
+# ECS Security Groups
+output "ecs_frontend_sg_id" {
+  value = module.security_groups.ecs_frontend_sg_id
+}
+
+output "ecs_backend_sg_id" {
+  value = module.security_groups.ecs_backend_sg_id
+}
