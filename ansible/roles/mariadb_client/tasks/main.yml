@@ -1,0 +1,36 @@
+---
+- name: Install MariaDB Client And Python Dependencies
+  ansible.builtin.apt:
+    name:
+      - mariadb-client
+      - python3-pymysql
+      - ca-certificates
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Create RDS Certificates Directory
+  ansible.builtin.file:
+    path: /etc/ssl/rds
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Download Amazon RDS CA Certificate Bundle
+  ansible.builtin.get_url:
+    url: https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem
+    dest: /etc/ssl/rds/global-bundle.pem
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Verify MariaDB Client Installation
+  ansible.builtin.command:
+    cmd: mariadb --version
+  register: mariadb_version
+  changed_when: false
+
+- name: Display MariaDB Client Version
+  ansible.builtin.debug:
+    msg: "{{ mariadb_version.stdout }}"

@@ -1,0 +1,44 @@
+---
+# Project Configuration
+project_name: vitmio
+aws_region: us-east-1
+
+# Ansible Connection
+ansible_connection: amazon.aws.aws_ssm
+ansible_aws_ssm_region: us-east-1
+ansible_aws_ssm_bucket_name: "{{ lookup('env', 'ANSIBLE_SSM_BUCKET') }}"
+
+# Application Configuration
+application_directory: /opt/vitmio
+github_repository: https://github.com/Rajpardeshi205/Vitmio.git
+
+# Docker Configuration
+docker_user: ubuntu
+
+# ECS Configuration
+ecs_cluster_name: vitmio-ecs-cluster
+
+# EKS Configuration
+eks_cluster_name: vitmio-eks-cluster
+
+# EBS Configuration
+ebs_mount_path: /data
+ebs_filesystem: ext4
+ebs_volume_id: "{{ lookup('env', 'EBS_VOLUME_ID') }}"
+
+# Database Configuration
+database_name: vitmio
+database_port: 3306
+
+# RDS Certificate Configuration
+rds_ca_bundle: /etc/ssl/rds/global-bundle.pem
+
+# RDS Configuration
+rds_endpoint: "{{ lookup('env', 'RDS_ENDPOINT') }}"
+rds_master_secret_arn: "{{ lookup('env', 'RDS_MASTER_SECRET_ARN') }}"
+rds_app_secret_arn: "{{ lookup('env', 'RDS_APP_SECRET_ARN') }}"
+database_schema_source: "{{ playbook_dir }}/../../database/schema.sql"
+database_schema_destination: /opt/vitmio/schema.sql
+
+# Application Database User
+database_app_user: vitmio_app

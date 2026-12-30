@@ -1,0 +1,43 @@
+---
+- name: Update APT Package Cache
+  ansible.builtin.apt:
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Install Common System Packages
+  ansible.builtin.apt:
+    name:
+      - git
+      - curl
+      - wget
+      - unzip
+      - zip
+      - jq
+      - vim
+      - htop
+      - tree
+      - net-tools
+      - dnsutils
+      - ca-certificates
+      - gnupg
+      - lsb-release
+      - software-properties-common
+      - apt-transport-https
+      - python3
+      - python3-pip
+      - python3-venv
+      - python3-boto3
+      - python3-botocore
+    state: present
+
+- name: Set System Timezone
+  community.general.timezone:
+    name: UTC
+
+- name: Create Application Directory
+  ansible.builtin.file:
+    path: "{{ application_directory }}"
+    state: directory
+    owner: "{{ docker_user }}"
+    group: "{{ docker_user }}"
+    mode: "0755"

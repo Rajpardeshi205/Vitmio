@@ -1,0 +1,54 @@
+---
+- name: Check If AWS CLI Is Installed
+  ansible.builtin.stat:
+    path: /usr/local/bin/aws
+  register: aws_cli_installed
+
+- name: Install AWS CLI V2
+  when: not aws_cli_installed.stat.exists
+  block:
+    - name: Download AWS CLI V2
+      ansible.builtin.get_url:
+        url: https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip
+        dest: /tmp/awscliv2.zip
+        mode: "0644"
+
+    - name: Extract AWS CLI Package
+      ansible.builtin.unarchive:
+        src: /tmp/awscliv2.zip
+        dest: /tmp/
+        remote_src: true
+
+    - name: Install AWS CLI
+      ansible.builtin.command:
+        cmd: /tmp/aws/install
+        creates: /usr/local/bin/aws
+
+  always:
+    - name: Remove Temporary Installation Files
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /tmp/awscliv2.zip
+        - /tmp/aws
+
+- name: Verify AWS CLI Installation
+  ansible.builtin.command:
+    cmd: /usr/local/bin/aws --version
+  register: aws_cli_version
+  changed_when: false
+
+- name: Display AWS CLI Version
+  ansible.builtin.debug:
+    msg: "{{ aws_cli_version.stdout }}"
+
+- name: Verify AWS IAM Authentication
+  ansible.builtin.command:
+    cmd: /usr/local/bin/aws sts get-caller-identity
+  register: aws_identity
+  changed_when: false
+
+- name: Display AWS IAM Identity
+  ansible.builtin.debug:
+    msg: "{{ aws_identity.stdout | from_json }}"

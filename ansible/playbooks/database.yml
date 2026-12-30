@@ -1,0 +1,139 @@
+---
+- name: Initialize Vitmio RDS Database
+  hosts: bastion
+  become: true
+  gather_facts: true
+
+  tasks:
+    - name: Validate Required Database Variables
+      ansible.builtin.assert:
+        that:
+          - rds_endpoint | length > 0
+          - rds_master_secret_arn | length > 0
+          - rds_app_secret_arn | length > 0
+        fail_msg: "Required RDS environment variables are missing."
+
+    - name: Retrieve RDS Master Credentials
+      ansible.builtin.set_fact:
+        rds_master_credentials: >-
+          {{
+            lookup(
+              'amazon.aws.secretsmanager_secret',
+              rds_master_secret_arn,
+              region=aws_region
+            ) | from_json
+          }}
+      no_log: true
+
+    - name: Retrieve Application Database Credentials
+      ansible.builtin.set_fact:
+        rds_app_credentials: >-
+          {{
+            lookup(
+              'amazon.aws.secretsmanager_secret',
+              rds_app_secret_arn,
+              region=aws_region
+            ) | from_json
+          }}
+      no_log: true
+
+    - name: Wait For RDS Database Availability
+      ansible.builtin.wait_for:
+        host: "{{ rds_endpoint }}"
+        port: "{{ database_port }}"
+        timeout: 300
+
+    - name: Create Vitmio Database
+      community.mysql.mysql_db:
+        name: "{{ database_name }}"
+        state: present
+        login_host: "{{ rds_endpoint }}"
+        login_port: "{{ database_port }}"
+        login_user: "{{ rds_master_credentials.username }}"
+        login_password: "{{ rds_master_credentials.password }}"
+        ca_cert: "{{ rds_ca_bundle }}"
+        check_hostname: true
+        config_file: ""
+      no_log: true
+
+    - name: Copy SQL Schema To Bastion
+      ansible.builtin.copy:
+        src: "{{ database_schema_source }}"
+        dest: "{{ database_schema_destination }}"
+        owner: root
+        group: root
+        mode: "0600"
+
+    - name: Check Existing Database Tables
+      community.mysql.mysql_query:
+        login_host: "{{ rds_endpoint }}"
+        login_port: "{{ database_port }}"
+        login_user: "{{ rds_master_credentials.username }}"
+        login_password: "{{ rds_master_credentials.password }}"
+        login_db: "{{ database_name }}"
+        ca_cert: "{{ rds_ca_bundle }}"
+        check_hostname: true
+        config_file: ""
+        query: >
+          SELECT COUNT(*) AS table_count
+          FROM information_schema.tables
+          WHERE table_schema = DATABASE()
+          AND table_type = 'BASE TABLE';
+      register: database_tables
+      no_log: true
+
+    - name: Import Initial Database Schema
+      community.mysql.mysql_db:
+        name: "{{ database_name }}"
+        state: import
+        target: "{{ database_schema_destination }}"
+        login_host: "{{ rds_endpoint }}"
+        login_port: "{{ database_port }}"
+        login_user: "{{ rds_master_credentials.username }}"
+        login_password: "{{ rds_master_credentials.password }}"
+        ca_cert: "{{ rds_ca_bundle }}"
+        check_hostname: true
+        config_file: ""
+      when: >
+        database_tables.query_result[0][0].table_count | int == 0
+      no_log: true
+
+    - name: Create Dedicated Application Database User
+      community.mysql.mysql_user:
+        name: "{{ database_app_user }}"
+        password: "{{ rds_app_credentials.password }}"
+        host: "%"
+        priv: "{{ database_name }}.*:SELECT,INSERT,UPDATE,DELETE"
+        tls_requires:
+          SSL:
+        state: present
+        login_host: "{{ rds_endpoint }}"
+        login_port: "{{ database_port }}"
+        login_user: "{{ rds_master_credentials.username }}"
+        login_password: "{{ rds_master_credentials.password }}"
+        ca_cert: "{{ rds_ca_bundle }}"
+        check_hostname: true
+        config_file: ""
+      no_log: true
+
+    - name: Verify Application Database Connectivity
+      community.mysql.mysql_query:
+        login_host: "{{ rds_endpoint }}"
+        login_port: "{{ database_port }}"
+        login_user: "{{ database_app_user }}"
+        login_password: "{{ rds_app_credentials.password }}"
+        login_db: "{{ database_name }}"
+        ca_cert: "{{ rds_ca_bundle }}"
+        check_hostname: true
+        config_file: ""
+        query: "SELECT 1;"
+      no_log: true
+
+    - name: Remove Temporary SQL Schema
+      ansible.builtin.file:
+        path: "{{ database_schema_destination }}"
+        state: absent
+
+    - name: Display Database Initialization Status
+      ansible.builtin.debug:
+        msg: "Vitmio Database Initialized Successfully."

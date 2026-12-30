@@ -1,0 +1,81 @@
+---
+- name: Retrieve EKS Kubernetes Version
+  ansible.builtin.command:
+    cmd: >
+      /usr/local/bin/aws eks describe-cluster
+      --name {{ eks_cluster_name }}
+      --region {{ aws_region }}
+      --query cluster.version
+      --output text
+  register: eks_version
+  changed_when: false
+
+- name: Retrieve Compatible kubectl Version
+  ansible.builtin.uri:
+    url: "https://dl.k8s.io/release/stable-{{ eks_version.stdout | trim }}.txt"
+    return_content: true
+  register: kubectl_release
+
+- name: Set kubectl Version
+  ansible.builtin.set_fact:
+    kubectl_version: "{{ kubectl_release.content | trim }}"
+
+- name: Download And Install kubectl
+  ansible.builtin.get_url:
+    url: "https://dl.k8s.io/release/{{ kubectl_version }}/bin/linux/amd64/kubectl"
+    dest: /usr/local/bin/kubectl
+    checksum: "sha256:https://dl.k8s.io/release/{{ kubectl_version }}/bin/linux/amd64/kubectl.sha256"
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Verify kubectl Installation
+  ansible.builtin.command:
+    cmd: /usr/local/bin/kubectl version --client
+  register: kubectl_client_version
+  changed_when: false
+
+- name: Display kubectl Version
+  ansible.builtin.debug:
+    msg: "{{ kubectl_client_version.stdout }}"
+
+- name: Create Kubernetes Configuration Directory
+  ansible.builtin.file:
+    path: /home/ubuntu/.kube
+    state: directory
+    owner: ubuntu
+    group: ubuntu
+    mode: "0700"
+
+- name: Configure EKS Kubeconfig
+  become: true
+  become_user: ubuntu
+  ansible.builtin.command:
+    cmd: >
+      /usr/local/bin/aws eks update-kubeconfig
+      --region {{ aws_region }}
+      --name {{ eks_cluster_name }}
+      --kubeconfig /home/ubuntu/.kube/config
+  changed_when: false
+
+- name: Secure Kubernetes Configuration File
+  ansible.builtin.file:
+    path: /home/ubuntu/.kube/config
+    owner: ubuntu
+    group: ubuntu
+    mode: "0600"
+
+- name: Verify EKS Cluster Connectivity
+  become: true
+  become_user: ubuntu
+  ansible.builtin.command:
+    cmd: >
+      /usr/local/bin/kubectl
+      --kubeconfig /home/ubuntu/.kube/config
+      get nodes
+  register: eks_nodes
+  changed_when: false
+
+- name: Display EKS Worker Nodes
+  ansible.builtin.debug:
+    msg: "{{ eks_nodes.stdout_lines }}"

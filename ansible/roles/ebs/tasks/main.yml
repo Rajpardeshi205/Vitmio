@@ -1,0 +1,113 @@
+---
+- name: Install Filesystem Utilities
+  ansible.builtin.apt:
+    name:
+      - e2fsprogs
+      - util-linux
+      - nvme-cli
+    state: present
+
+- name: Validate EBS Volume ID
+  ansible.builtin.assert:
+    that:
+      - ebs_volume_id is match('^vol-[0-9a-f]+$')
+    fail_msg: "A valid EBS volume ID must be provided."
+
+- name: Identify EBS Device Using Volume ID
+  ansible.builtin.shell: |
+    lsblk -dn -o PATH,SERIAL | awk \
+    '$2 == "{{ ebs_volume_id | replace("-", "") }}" {print $1}'
+  register: ebs_device_result
+  changed_when: false
+  retries: 10
+  delay: 5
+  until: ebs_device_result.stdout_lines | length == 1
+
+- name: Set EBS Device Path
+  ansible.builtin.set_fact:
+    ebs_device: "{{ ebs_device_result.stdout | trim }}"
+
+- name: Inspect EBS Device
+  ansible.builtin.command:
+    cmd: "lsblk -J -o PATH,TYPE,FSTYPE,MOUNTPOINT {{ ebs_device }}"
+  register: ebs_device_info
+  changed_when: false
+
+- name: Parse EBS Device Information
+  ansible.builtin.set_fact:
+    ebs_disk: "{{ (ebs_device_info.stdout | from_json).blockdevices[0] }}"
+
+- name: Validate EBS Device Before Formatting
+  ansible.builtin.assert:
+    that:
+      - ebs_disk.type == 'disk'
+      - (ebs_disk.children | default([]) | length) == 0
+      - ebs_disk.mountpoint in [none, '', ebs_mount_path]
+      - ebs_disk.fstype in [none, '', ebs_filesystem]
+    fail_msg: "Unexpected disk layout or filesystem. Refusing to format."
+
+- name: Check Existing Disk Signatures
+  ansible.builtin.command:
+    cmd: "wipefs --no-act --noheadings --output TYPE {{ ebs_device }}"
+  register: ebs_signatures
+  changed_when: false
+
+- name: Validate Existing Disk Signatures
+  ansible.builtin.assert:
+    that:
+      - ebs_signatures.stdout | trim in ['', ebs_filesystem]
+    fail_msg: "Unexpected disk signatures detected. Manual review required."
+
+- name: Create Filesystem On Empty EBS Volume
+  community.general.filesystem:
+    fstype: "{{ ebs_filesystem }}"
+    dev: "{{ ebs_device }}"
+    force: false
+  when: ebs_signatures.stdout | trim == ''
+
+- name: Retrieve EBS Filesystem UUID
+  ansible.builtin.command:
+    cmd: "blkid -s UUID -o value {{ ebs_device }}"
+  register: ebs_uuid
+  changed_when: false
+
+- name: Create EBS Mount Directory
+  ansible.builtin.file:
+    path: "{{ ebs_mount_path }}"
+    state: directory
+    mode: "0755"
+
+- name: Mount EBS Volume And Configure Fstab
+  ansible.posix.mount:
+    path: "{{ ebs_mount_path }}"
+    src: "UUID={{ ebs_uuid.stdout | trim }}"
+    fstype: "{{ ebs_filesystem }}"
+    opts: defaults,nofail
+    state: mounted
+
+- name: Configure Mounted Volume Permissions
+  ansible.builtin.file:
+    path: "{{ ebs_mount_path }}"
+    owner: ubuntu
+    group: ubuntu
+    mode: "0750"
+
+- name: Verify EBS Mount
+  ansible.builtin.command:
+    cmd: "findmnt {{ ebs_mount_path }}"
+  register: ebs_mount_status
+  changed_when: false
+
+- name: Display EBS Mount Status
+  ansible.builtin.debug:
+    msg: "{{ ebs_mount_status.stdout_lines }}"
+
+- name: Verify Available Storage
+  ansible.builtin.command:
+    cmd: "df -h {{ ebs_mount_path }}"
+  register: ebs_storage
+  changed_when: false
+
+- name: Display EBS Storage Information
+  ansible.builtin.debug:
+    msg: "{{ ebs_storage.stdout_lines }}"

@@ -1,0 +1,61 @@
+---
+- name: Create Temporary Helm Installation Directory
+  ansible.builtin.tempfile:
+    state: directory
+    prefix: helm-
+  register: helm_temp
+
+- name: Install Helm
+  block:
+    - name: Download Helm Package
+      ansible.builtin.get_url:
+        url: "https://get.helm.sh/helm-{{ helm_version }}-linux-amd64.tar.gz"
+        dest: "{{ helm_temp.path }}/helm.tar.gz"
+        checksum: "sha256:https://get.helm.sh/helm-{{ helm_version }}-linux-amd64.tar.gz.sha256sum"
+        mode: "0644"
+
+    - name: Extract Helm Package
+      ansible.builtin.unarchive:
+        src: "{{ helm_temp.path }}/helm.tar.gz"
+        dest: "{{ helm_temp.path }}"
+        remote_src: true
+
+    - name: Install Helm Binary
+      ansible.builtin.copy:
+        src: "{{ helm_temp.path }}/linux-amd64/helm"
+        dest: /usr/local/bin/helm
+        remote_src: true
+        owner: root
+        group: root
+        mode: "0755"
+
+  always:
+    - name: Remove Temporary Helm Files
+      ansible.builtin.file:
+        path: "{{ helm_temp.path }}"
+        state: absent
+
+- name: Verify Helm Installation
+  ansible.builtin.command:
+    cmd: /usr/local/bin/helm version --short
+  register: helm_installed_version
+  changed_when: false
+
+- name: Display Helm Version
+  ansible.builtin.debug:
+    msg: "{{ helm_installed_version.stdout }}"
+
+- name: Verify Helm Connectivity To EKS
+  become: true
+  become_user: ubuntu
+  ansible.builtin.command:
+    cmd: >
+      /usr/local/bin/helm list
+      --all-namespaces
+      --kubeconfig /home/ubuntu/.kube/config
+  register: helm_releases
+  changed_when: false
+
+- name: Display Helm Releases
+  ansible.builtin.debug:
+    msg: "{{ helm_releases.stdout_lines }}"
