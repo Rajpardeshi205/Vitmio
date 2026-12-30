@@ -1,4 +1,109 @@
-<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Vitmio</title><script src="https://checkout.razorpay.com/v1/checkout.js"></script></head>
-<body><div id="root"></div><script type="module" src="/src/main.jsx"></script></body></html>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Vitmio: skin and hair care</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="/style.css">
+<script src="https://checkout.razorpay.com/v1/checkout.js"></script>
+</head>
+<body>
+<div class="announce caps">New: VitBRIGHT De-Tanning Body Lotion &nbsp;<a class="ul" href="#shop">Shop now</a></div>
+<header>
+  <div class="bar caps">
+    <nav aria-label="Main"><a href="#shop-all">Shop</a><a href="#combos">Combos</a><a href="#about">Our story</a><a href="#routine">Routine</a></nav>
+    <button class="menu-btn caps" data-toast="Menu opens here on mobile">Menu</button>
+    <a class="logo" href="#top" id="top">VITMIO</a>
+    <div class="right"><button class="hide-s caps" data-toast="Search opens here">Search</button><button class="hide-s caps" id="orders" data-toast="Account and order tracking open here">Account</button><button class="caps" id="cartBtn">Cart (<span id="count">0</span>)</button></div>
+  </div>
+</header>
+
+<main id="home">
+  <section class="split" id="split" aria-label="Combo offers"></section>
+
+  <section class="intro">
+    <h3 class="caps">Skin and hair care, made simple</h3>
+    <p>Moisturizers, a de-tanning lotion, a face wash and hair care. Six products that fit into a daily routine.</p>
+    <a class="caps ul" href="#shop-all">Explore all products</a>
+  </section>
+
+  <section id="combos">
+    <div class="rail-head"><div class="rh-l"><h3>Combos</h3></div><div class="rh-r caps" id="offTxt"></div></div>
+    <div class="cgrid" id="cgrid"></div>
+  </section>
+
+  <section id="shop">
+    <div class="rail-head">
+      <div class="rh-l"><h3 id="railTitle">Explore the collection</h3><button id="showAll" hidden>Show all</button><a class="caps ul" href="#shop-all" style="font-size:12px">View all</a></div>
+      <div class="rh-r"><button id="prev">Prev</button><button id="next">Next</button></div>
+    </div>
+    <div class="rail" id="rail"></div>
+  </section>
+
+  <div class="tiles" id="tiles"></div>
+
+  <section class="stories" id="stories">
+    <div class="st-head"><span class="caps">In their words</span><h3>What the routine feels like</h3><span class="caps">On their skin</span></div>
+    <div class="rail-head"><div class="rh-l"></div><div class="rh-r"><button id="sprev">Prev</button><button id="snext">Next</button></div></div>
+    <div class="tstrip" id="tstrip"></div>
+  </section>
+
+  <section class="routine" id="routine">
+    <div class="l">
+      <h3>The Vitmio daily routine</h3>
+      <p class="lead">Four steps, one product for each.</p>
+      <div id="steps"></div>
+    </div>
+    <div class="r"><div id="stepVis"></div><span class="tag caps" id="stepTag"></span></div>
+  </section>
+
+</main>
+<main id="pdp" hidden></main>
+<main id="shp" hidden></main>
+<main id="abt" hidden></main>
+
+<footer id="footer">
+  <div class="ftop">
+    <div class="mark" role="img" aria-label="Vitmio">VITMIO</div>
+    <div class="fmid caps"><p>Specialized skincare and hair-care products from Vitmio Pharmaceuticals</p><p class="note">Official Vitmio online store. For secure online purchases, please place your orders through vitmio.co.in.</p></div>
+    <form class="fsub" id="subForm"><input type="email" required placeholder="Email" aria-label="Email address"><button class="caps" type="submit">Subscribe</button></form>
+  </div>
+  <div class="fcols">
+    <div><h4 class="caps">Company</h4><ul>
+      <li><a href="#about">About us</a></li>
+      <li><button data-toast="Contact us opens here">Contact us</button></li>
+      <li><button data-toast="Blog opens here">Blog</button></li>
+      <li><button data-toast="Gallery opens here">Gallery</button></li>
+      <li><button data-toast="FAQ opens here">FAQ</button></li></ul></div>
+    <div><h4 class="caps">Products</h4><ul>
+      <li><a href="#shop-all">Shop all</a></li>
+      <li><a href="#shop-body-care">Body care</a></li>
+      <li><a href="#shop-face-care">Face care</a></li>
+      <li><a href="#shop-hair-care">Hair care</a></li></ul></div>
+    <div><h4 class="caps">Customer support</h4><div class="addr">
+      <b>Vijay Jaiswal</b>
+      <p>Office no. 313b, Building “Pala”, Empire Industrial Centrum, Ambernath West – 421505, Thane, Maharashtra</p>
+      <p>Call <a href="tel:+918149717343">+91 8149717343</a></p>
+      <p>SMS <a href="sms:+918149717343">+91 8149717343</a></p>
+      <a href="mailto:jaiswalvijay24@gmail.com">jaiswalvijay24@gmail.com</a></div></div>
+    <div><h4 class="caps">Legal</h4><ul>
+      <li><button data-toast="Privacy policy opens here">Privacy policy</button></li>
+      <li><button data-toast="Terms and conditions open here">Terms &amp; conditions</button></li>
+      <li><button data-toast="Shipping policy opens here">Shipping policy</button></li>
+      <li><button data-toast="Cancellation and refund policy opens here">Cancellation &amp; refund</button></li></ul></div>
+  </div>
+  <p class="fbot caps">© 2026 Vitmio Pharmaceuticals. All rights reserved.</p>
+</footer>
+
+<div class="veil" id="veil"></div>
+<aside class="drawer" id="drawer" aria-label="Cart" aria-hidden="true">
+  <div class="top caps"><span>Cart</span><button class="caps" id="close">Close</button></div>
+  <div class="lines" id="lines"></div>
+  <div class="total"><span class="caps">Total</span><span id="total">₹0.00</span></div>
+  <form id="coForm"><input name="name" type="text" placeholder="Name" autocomplete="name" required><input name="email" type="email" placeholder="Email" autocomplete="email" required><input name="phone" type="tel" placeholder="Phone" autocomplete="tel" required><input name="address" type="text" placeholder="Delivery address" autocomplete="address" required><button class="checkout caps" id="checkout" type="submit">Checkout</button></form>
+</aside>
+
+<script src="/main.js"></script>
+</body>
+</html>
