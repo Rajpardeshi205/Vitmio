@@ -9,6 +9,9 @@ services:
       - backend
     networks:
       - frontend-network
+    environment:
+      BACKEND_HOST: backend
+      BACKEND_PORT: "3000"
 
   backend:
     build: ./backend
