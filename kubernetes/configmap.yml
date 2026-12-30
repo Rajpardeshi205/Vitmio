@@ -1,0 +1,20 @@
+apiVersion: v1
+kind: ConfigMap
+
+metadata:
+  name: vitmio-config
+  namespace: vitmio
+
+data:
+  NODE_ENV: "production"
+
+  DB_HOST: "${RDS_ADDRESS}"
+  DB_PORT: "3306"
+  DB_NAME: "vitmio"
+  DB_CA: "/certs/global-bundle.pem"
+
+  AWS_REGION: "us-east-1"
+  S3_BUCKET: "${S3_BUCKET_NAME}"
+
+  BACKEND_HOST: "backend"
+  BACKEND_PORT: "3000"

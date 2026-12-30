@@ -1,0 +1,8 @@
+apiVersion: v1
+kind: Namespace
+
+metadata:
+  name: vitmio
+  labels:
+    app: vitmio
+    environment: production
