@@ -1,0 +1,66 @@
+apiVersion: apps/v1
+kind: Deployment
+
+metadata:
+  name: vitmio-frontend-green
+  namespace: vitmio
+
+spec:
+  replicas: 2
+
+  selector:
+    matchLabels:
+      app: frontend-green
+      version: green
+
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+
+  template:
+    metadata:
+      labels:
+        app: frontend-green
+        component: frontend
+        version: green
+
+    spec:
+      containers:
+        - name: frontend
+          image: ${FRONTEND_ECR_URL}:${IMAGE_TAG}
+          imagePullPolicy: IfNotPresent
+
+          ports:
+            - containerPort: 80
+
+          env:
+            - name: BACKEND_HOST
+              value: backend-green.vitmio.svc.cluster.local
+
+            - name: BACKEND_PORT
+              value: "3000"
+
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "128Mi"
+            limits:
+              cpu: "250m"
+              memory: "256Mi"
+
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 80
+            periodSeconds: 5
+            failureThreshold: 3
+
+          livenessProbe:
+            httpGet:
+              path: /
+              port: 80
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            failureThreshold: 3
