@@ -28,7 +28,7 @@
             "environment": [
                 {
                     "name": "BACKEND_HOST",
-                    "value": "backend.vitmio.local"
+                    "value": "${BACKEND_HOST}"
                 },
                 {
                     "name": "BACKEND_PORT",
