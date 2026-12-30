@@ -1,0 +1,293 @@
+name: Amazon ECS Deployment
+
+on:
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: "Git Commit SHA Of ECR Images"
+        required: true
+        type: string
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: vitmio-terraform
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy Vitmio To ECS
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
+
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      ECS_CLUSTER_NAME: ${{ vars.ECS_CLUSTER_NAME }}
+      IMAGE_TAG: ${{ inputs.image_tag }}
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Configure AWS Credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          allowed-account-ids: ${{ vars.AWS_ACCOUNT_ID }}
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.13.5"
+          terraform_wrapper: false
+
+      - name: Initialize Terraform
+        working-directory: terraform
+        run: terraform init -input=false
+
+      - name: Retrieve Terraform Outputs
+        working-directory: terraform
+        run: |
+          for pair in \
+            "VPC_ID:vpc_id" \
+            "FRONTEND_ECR_URL:frontend_ecr_url" \
+            "BACKEND_ECR_URL:backend_ecr_url" \
+            "RDS_ADDRESS:rds_address" \
+            "S3_BUCKET_NAME:s3_bucket_name" \
+            "ECS_EXECUTION_ROLE_ARN:ecs_execution_role_arn" \
+            "ECS_TASK_ROLE_ARN:ecs_task_role_arn" \
+            "ECS_FRONTEND_SG_ID:ecs_frontend_sg_id" \
+            "ECS_BACKEND_SG_ID:ecs_backend_sg_id" \
+            "BLUE_TARGET_GROUP_ARN:blue_target_group_arn"
+          do
+            KEY="${pair%%:*}"
+            OUTPUT="${pair#*:}"
+            VALUE=$(terraform output -raw "$OUTPUT")
+            echo "$KEY=$VALUE" >> "$GITHUB_ENV"
+          done
+
+          SUBNETS=$(terraform output -json private_app_subnet_ids)
+
+          echo "PRIVATE_APP_SUBNET_1=$(echo "$SUBNETS" | jq -er '.[0]')" >> "$GITHUB_ENV"
+          echo "PRIVATE_APP_SUBNET_2=$(echo "$SUBNETS" | jq -er '.[1]')" >> "$GITHUB_ENV"
+
+      - name: Retrieve Secret ARNs
+        run: |
+          DB_SECRET=$(aws secretsmanager describe-secret \
+            --secret-id vitmio/database/application \
+            --query ARN --output text)
+
+          APP_SECRET=$(aws secretsmanager describe-secret \
+            --secret-id vitmio/application/secrets \
+            --query ARN --output text)
+
+          echo "RDS_APP_SECRET_ARN=$DB_SECRET" >> "$GITHUB_ENV"
+          echo "APP_SECRET_ARN=$APP_SECRET" >> "$GITHUB_ENV"
+
+      - name: Verify Docker Images
+        run: |
+          [[ "$IMAGE_TAG" =~ ^[0-9a-f]{40}$ ]]
+
+          for COMPONENT in frontend backend; do
+            aws ecr describe-images \
+              --repository-name "vitmio/$COMPONENT" \
+              --image-ids imageTag="$IMAGE_TAG" \
+              --query 'imageDetails[0].imageDigest' \
+              --output text
+          done
+
+      - name: Install Template Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gettext-base
+
+      - name: Configure Cloud Map Namespace
+        run: |
+          NAMESPACE_ID=$(aws servicediscovery list-namespaces \
+            --query "Namespaces[?Name=='vitmio.local' && Type=='DNS_PRIVATE'].Id | [0]" \
+            --output text)
+
+          if [ "$NAMESPACE_ID" = "None" ] || [ -z "$NAMESPACE_ID" ]; then
+
+            OPERATION_ID=$(aws servicediscovery create-private-dns-namespace \
+              --name vitmio.local \
+              --vpc "$VPC_ID" \
+              --query OperationId \
+              --output text)
+
+            for attempt in {1..60}; do
+
+              STATUS=$(aws servicediscovery get-operation \
+                --operation-id "$OPERATION_ID" \
+                --query Operation.Status \
+                --output text)
+
+              if [ "$STATUS" = "SUCCESS" ]; then
+                break
+              fi
+
+              if [ "$STATUS" = "FAIL" ]; then
+                echo "Cloud Map Namespace Creation Failed"
+                exit 1
+              fi
+
+              sleep 10
+            done
+
+            NAMESPACE_ID=$(aws servicediscovery get-operation \
+              --operation-id "$OPERATION_ID" \
+              --query 'Operation.Targets.NAMESPACE' \
+              --output text)
+          fi
+
+          [[ "$NAMESPACE_ID" == ns-* ]]
+
+          ZONE_ID=$(aws servicediscovery get-namespace \
+            --id "$NAMESPACE_ID" \
+            --query 'Namespace.Properties.DnsProperties.HostedZoneId' \
+            --output text)
+
+          aws route53 get-hosted-zone \
+            --id "$ZONE_ID" \
+            --output json |
+            jq -e --arg vpc "$VPC_ID" \
+              'any(.VPCs[]; .VPCId == $vpc)' > /dev/null
+
+          echo "CLOUD_MAP_NAMESPACE_ID=$NAMESPACE_ID" >> "$GITHUB_ENV"
+
+      - name: Configure Cloud Map Service
+        run: |
+          SERVICE_ARN=$(aws servicediscovery list-services \
+            --filters "Name=NAMESPACE_ID,Values=$CLOUD_MAP_NAMESPACE_ID,Condition=EQ" \
+            --query "Services[?Name=='backend'].Arn | [0]" \
+            --output text)
+
+          if [ "$SERVICE_ARN" = "None" ] || [ -z "$SERVICE_ARN" ]; then
+
+            envsubst < ecs/service-discovery.json \
+              > /tmp/service-discovery.json
+
+            SERVICE_ARN=$(aws servicediscovery create-service \
+              --cli-input-json file:///tmp/service-discovery.json \
+              --query Service.Arn \
+              --output text)
+          fi
+
+          echo "CLOUD_MAP_SERVICE_ARN=$SERVICE_ARN" >> "$GITHUB_ENV"
+
+      - name: Register Backend Task Definition
+        run: |
+          envsubst < ecs/backend-task-definition.json \
+            > /tmp/backend-task.json
+
+          TASK_ARN=$(aws ecs register-task-definition \
+            --cli-input-json file:///tmp/backend-task.json \
+            --query taskDefinition.taskDefinitionArn \
+            --output text)
+
+          echo "BACKEND_TASK_DEFINITION_ARN=$TASK_ARN" >> "$GITHUB_ENV"
+
+      - name: Register Frontend Task Definition
+        run: |
+          envsubst < ecs/frontend-task-definition.json \
+            > /tmp/frontend-task.json
+
+          TASK_ARN=$(aws ecs register-task-definition \
+            --cli-input-json file:///tmp/frontend-task.json \
+            --query taskDefinition.taskDefinitionArn \
+            --output text)
+
+          echo "FRONTEND_TASK_DEFINITION_ARN=$TASK_ARN" >> "$GITHUB_ENV"
+
+      - name: Deploy Backend Service
+        run: |
+          STATUS=$(aws ecs describe-services \
+            --cluster "$ECS_CLUSTER_NAME" \
+            --services vitmio-backend-service \
+            --query 'services[0].status' \
+            --output text)
+
+          if [ "$STATUS" = "ACTIVE" ]; then
+
+            aws ecs update-service \
+              --cluster "$ECS_CLUSTER_NAME" \
+              --service vitmio-backend-service \
+              --task-definition "$BACKEND_TASK_DEFINITION_ARN" \
+              --force-new-deployment
+
+          else
+
+            envsubst < ecs/backend-service.json \
+              > /tmp/backend-service.json
+
+            aws ecs create-service \
+              --cli-input-json file:///tmp/backend-service.json
+
+          fi
+
+      - name: Wait For Backend Service
+        run: |
+          aws ecs wait services-stable \
+            --cluster "$ECS_CLUSTER_NAME" \
+            --services vitmio-backend-service
+
+      - name: Deploy Frontend Service
+        run: |
+          STATUS=$(aws ecs describe-services \
+            --cluster "$ECS_CLUSTER_NAME" \
+            --services vitmio-frontend-service \
+            --query 'services[0].status' \
+            --output text)
+
+          if [ "$STATUS" = "ACTIVE" ]; then
+
+            aws ecs update-service \
+              --cluster "$ECS_CLUSTER_NAME" \
+              --service vitmio-frontend-service \
+              --task-definition "$FRONTEND_TASK_DEFINITION_ARN" \
+              --force-new-deployment
+
+          else
+
+            envsubst < ecs/frontend-service.json \
+              > /tmp/frontend-service.json
+
+            aws ecs create-service \
+              --cli-input-json file:///tmp/frontend-service.json
+
+          fi
+
+      - name: Wait For Frontend Service
+        run: |
+          aws ecs wait services-stable \
+            --cluster "$ECS_CLUSTER_NAME" \
+            --services vitmio-frontend-service
+
+      - name: Verify Deployed Task Definitions
+        run: |
+          for COMPONENT in backend frontend; do
+
+            if [ "$COMPONENT" = "backend" ]; then
+              EXPECTED="$BACKEND_TASK_DEFINITION_ARN"
+            else
+              EXPECTED="$FRONTEND_TASK_DEFINITION_ARN"
+            fi
+
+            ACTUAL=$(aws ecs describe-services \
+              --cluster "$ECS_CLUSTER_NAME" \
+              --services "vitmio-$COMPONENT-service" \
+              --query 'services[0].taskDefinition' \
+              --output text)
+
+            test "$ACTUAL" = "$EXPECTED"
+          done
+
+      - name: Display Application URL
+        working-directory: terraform
+        run: |
+          URL=$(terraform output -raw alb_url)
+          echo "Vitmio Application URL: $URL"
+          curl --fail --retry 5 --retry-delay 10 "$URL"
