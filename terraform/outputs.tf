@@ -205,3 +205,15 @@ output "alb_test_url" {
   description = "ALB blue-green test URL"
   value       = module.alb.test_url
 }
+
+output "grafana_role_arn" {
+  value = module.eks.grafana_role_arn
+}
+
+output "grafana_pod_identity_id" {
+  value = module.eks.grafana_pod_identity_id
+}
+
+output "alertmanager_role_arn" {
+  value = module.eks.alertmanager_role_arn
+}

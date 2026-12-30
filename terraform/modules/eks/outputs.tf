@@ -44,3 +44,18 @@ output "pod_identity_association_id" {
 output "alb_controller_role_arn" {
   value = aws_iam_role.alb_controller.arn
 }
+
+output "grafana_role_arn" {
+  description = "Grafana Pod Identity IAM Role ARN"
+  value       = aws_iam_role.grafana.arn
+}
+
+output "grafana_pod_identity_id" {
+  description = "Grafana Pod Identity Association ID"
+  value       = aws_eks_pod_identity_association.grafana.association_id
+}
+
+output "alertmanager_role_arn" {
+  description = "Alertmanager IAM Role ARN"
+  value       = aws_iam_role.alertmanager.arn
+}

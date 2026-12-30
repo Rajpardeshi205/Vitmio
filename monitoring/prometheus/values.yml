@@ -31,6 +31,10 @@ prometheus:
 alertmanager:
   enabled: true
 
+  serviceAccount:
+    create: true
+    name: vitmio-alertmanager
+
   service:
     type: ClusterIP
 
@@ -45,6 +49,44 @@ alertmanager:
       limits:
         cpu: 200m
         memory: 256Mi
+
+  config:
+    global:
+      resolve_timeout: 5m
+
+    route:
+      receiver: sns-notifications
+
+      group_by:
+        - alertname
+        - namespace
+
+      group_wait: 30s
+      group_interval: 5m
+      repeat_interval: 4h
+
+      routes:
+        - receiver: "null"
+          matchers:
+            - 'alertname="Watchdog"'
+
+        - receiver: sns-notifications
+          matchers:
+            - 'severity="critical"'
+          repeat_interval: 1h
+
+    receivers:
+      - name: "null"
+
+      - name: sns-notifications
+
+        sns_configs:
+          - topic_arn: "${SNS_TOPIC_ARN}"
+
+            sigv4:
+              region: us-east-1
+
+            send_resolved: true
 
 nodeExporter:
   enabled: true

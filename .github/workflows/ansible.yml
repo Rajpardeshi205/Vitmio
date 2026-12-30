@@ -23,6 +23,8 @@ jobs:
       ANSIBLE_SSM_BUCKET: ${{ vars.ANSIBLE_SSM_BUCKET }}
       ANSIBLE_CONFIG: ${{ github.workspace }}/ansible/ansible.cfg
       PROMETHEUS_CHART_VERSION: ${{ vars.PROMETHEUS_CHART_VERSION }}
+      GRAFANA_CHART_VERSION: ${{ vars.GRAFANA_CHART_VERSION }}
+      GRAFANA_ADMIN_PASSWORD: ${{ secrets.GRAFANA_ADMIN_PASSWORD }}
 
     steps:
       - name: Checkout Repository
@@ -81,6 +83,8 @@ jobs:
             "RDS_ENDPOINT:rds_address" \
             "RDS_MASTER_SECRET_ARN:rds_secret_arn" \
             "VPC_ID:vpc_id"
+            "SNS_TOPIC_ARN:sns_topic_arn"
+
           do
             KEY="${pair%%:*}"
             OUTPUT="${pair#*:}"

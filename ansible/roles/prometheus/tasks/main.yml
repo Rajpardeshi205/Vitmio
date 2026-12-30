@@ -5,9 +5,20 @@
       - prometheus_chart_version | length > 0
     fail_msg: "PROMETHEUS_CHART_VERSION must be configured"
 
+- name: Validate SNS Topic ARN
+  ansible.builtin.assert:
+    that:
+      - sns_topic_arn | length > 0
+      - sns_topic_arn.startswith('arn:aws:sns:')
+    fail_msg: "SNS Topic ARN Is Missing Or Invalid"
+
 - name: Copy Prometheus Configuration
   ansible.builtin.copy:
-    src: "{{ prometheus_values_source }}"
+    content: >-
+      {{
+        lookup('file', prometheus_values_source)
+        | replace('${SNS_TOPIC_ARN}', sns_topic_arn)
+      }}
     dest: "{{ prometheus_values_destination }}"
     owner: ubuntu
     group: ubuntu

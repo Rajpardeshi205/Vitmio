@@ -259,3 +259,146 @@ resource "aws_eks_pod_identity_association" "alb_controller" {
     aws_iam_role_policy_attachment.alb_controller
   ]
 }
+
+# Grafana Pod Identity IAM Role
+
+resource "aws_iam_role" "grafana" {
+  name = "${var.project_name}-grafana-role"
+
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+
+    Statement = [
+      {
+        Effect = "Allow"
+
+        Principal = {
+          Service = "pods.eks.amazonaws.com"
+        }
+
+        Action = [
+          "sts:AssumeRole",
+          "sts:TagSession"
+        ]
+      }
+    ]
+  })
+
+  tags = {
+    Name    = "${var.project_name}-grafana-role"
+    Project = var.project_name
+  }
+}
+
+# CloudWatch Read-Only Permissions
+
+resource "aws_iam_role_policy_attachment" "grafana_cloudwatch" {
+  role       = aws_iam_role.grafana.name
+  policy_arn = "arn:aws:iam::aws:policy/CloudWatchReadOnlyAccess"
+}
+
+# Additional Resource Discovery Permissions
+
+resource "aws_iam_role_policy" "grafana_discovery" {
+  name = "${var.project_name}-grafana-discovery"
+  role = aws_iam_role.grafana.name
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+
+    Statement = [
+      {
+        Effect = "Allow"
+
+        Action = [
+          "ec2:DescribeInstances",
+          "ec2:DescribeRegions",
+          "ec2:DescribeTags",
+          "tag:GetResources"
+        ]
+
+        Resource = "*"
+      }
+    ]
+  })
+}
+
+# Associate Grafana Service Account With IAM Role
+
+resource "aws_eks_pod_identity_association" "grafana" {
+  cluster_name    = aws_eks_cluster.main.name
+  namespace       = "monitoring"
+  service_account = "grafana"
+  role_arn        = aws_iam_role.grafana.arn
+
+  depends_on = [
+    aws_iam_role_policy_attachment.grafana_cloudwatch,
+    aws_iam_role_policy.grafana_discovery
+  ]
+}
+
+# Alertmanager IAM Role
+
+resource "aws_iam_role" "alertmanager" {
+  name = "${var.project_name}-alertmanager-role"
+
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+
+    Statement = [
+      {
+        Effect = "Allow"
+
+        Principal = {
+          Service = "pods.eks.amazonaws.com"
+        }
+
+        Action = [
+          "sts:AssumeRole",
+          "sts:TagSession"
+        ]
+      }
+    ]
+  })
+
+  tags = {
+    Name    = "${var.project_name}-alertmanager-role"
+    Project = var.project_name
+  }
+}
+
+# Allow Alertmanager To Publish SNS Notifications
+
+resource "aws_iam_role_policy" "alertmanager_sns" {
+  name = "${var.project_name}-alertmanager-sns"
+  role = aws_iam_role.alertmanager.name
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+
+    Statement = [
+      {
+        Effect = "Allow"
+
+        Action = [
+          "sns:Publish"
+        ]
+
+        Resource = var.sns_topic_arn
+      }
+    ]
+  })
+}
+
+# Alertmanager Pod Identity Association
+
+resource "aws_eks_pod_identity_association" "alertmanager" {
+  cluster_name    = aws_eks_cluster.main.name
+  namespace       = "monitoring"
+  service_account = "vitmio-alertmanager"
+  role_arn        = aws_iam_role.alertmanager.arn
+
+  depends_on = [
+    aws_iam_role_policy.alertmanager_sns
+  ]
+}

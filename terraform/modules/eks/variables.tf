@@ -63,3 +63,8 @@ variable "s3_access_policy_arn" {
 variable "bastion_role_arn" {
   type = string
 }
+
+variable "sns_topic_arn" {
+  description = "SNS Topic ARN For Alertmanager Notifications"
+  type        = string
+}

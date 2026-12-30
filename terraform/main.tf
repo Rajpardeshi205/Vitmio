@@ -189,6 +189,7 @@ module "eks" {
   s3_access_policy_arn = module.iam.s3_access_policy_arn
 
   bastion_role_arn = module.iam.bastion_role_arn
+  sns_topic_arn    = module.cloudwatch.sns_topic_arn
 
   depends_on = [
     module.iam,
@@ -234,3 +235,4 @@ module "cloudwatch" {
   cpu_threshold    = var.cpu_threshold
   memory_threshold = var.memory_threshold
 }
+
