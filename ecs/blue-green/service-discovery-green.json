@@ -1,0 +1,17 @@
+{
+    "Name": "backend-green",
+    "NamespaceId": "${CLOUD_MAP_NAMESPACE_ID}",
+    "Description": "Vitmio Green Backend Service Discovery",
+    "DnsConfig": {
+        "RoutingPolicy": "MULTIVALUE",
+        "DnsRecords": [
+            {
+                "Type": "A",
+                "TTL": 10
+            }
+        ]
+    },
+    "HealthCheckCustomConfig": {
+        "FailureThreshold": 1
+    }
+}

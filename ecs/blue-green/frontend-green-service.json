@@ -1,0 +1,71 @@
+{
+    "cluster": "vitmio-ecs-cluster",
+    "serviceName": "vitmio-frontend-green-service",
+    "taskDefinition": "${FRONTEND_TASK_DEFINITION_ARN}",
+    "desiredCount": 2,
+    "schedulingStrategy": "REPLICA",
+    "capacityProviderStrategy": [
+        {
+            "capacityProvider": "vitmio-ecs-capacity-provider",
+            "weight": 1,
+            "base": 0
+        }
+    ],
+    "networkConfiguration": {
+        "awsvpcConfiguration": {
+            "subnets": [
+                "${PRIVATE_APP_SUBNET_1}",
+                "${PRIVATE_APP_SUBNET_2}"
+            ],
+            "securityGroups": [
+                "${ECS_FRONTEND_SG_ID}"
+            ],
+            "assignPublicIp": "DISABLED"
+        }
+    },
+    "loadBalancers": [
+        {
+            "targetGroupArn": "${GREEN_TARGET_GROUP_ARN}",
+            "containerName": "frontend",
+            "containerPort": 80
+        }
+    ],
+    "healthCheckGracePeriodSeconds": 60,
+    "deploymentController": {
+        "type": "ECS"
+    },
+    "deploymentConfiguration": {
+        "maximumPercent": 200,
+        "minimumHealthyPercent": 100,
+        "deploymentCircuitBreaker": {
+            "enable": true,
+            "rollback": true
+        }
+    },
+    "placementStrategy": [
+        {
+            "type": "spread",
+            "field": "attribute:ecs.availability-zone"
+        },
+        {
+            "type": "spread",
+            "field": "instanceId"
+        }
+    ],
+    "enableECSManagedTags": true,
+    "propagateTags": "SERVICE",
+    "tags": [
+        {
+            "key": "Project",
+            "value": "Vitmio"
+        },
+        {
+            "key": "Component",
+            "value": "Frontend"
+        },
+        {
+            "key": "Environment",
+            "value": "Green"
+        }
+    ]
+}

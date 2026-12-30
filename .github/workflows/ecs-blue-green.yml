@@ -1,0 +1,134 @@
+name: ECS Blue-Green Deployment
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "Select Deployment Operation"
+        required: true
+        type: choice
+        default: deploy
+        options:
+          - deploy
+          - promote
+          - rollback
+
+      image_tag:
+        description: "Expected Git Commit SHA Of Both Images"
+        required: true
+        type: string
+
+      api_test_path:
+        description: "Existing Read-Only Backend API Path"
+        required: true
+        type: string
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: vitmio-terraform
+  cancel-in-progress: false
+
+jobs:
+  blue-green:
+    name: ECS Blue-Green Deployment
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    if: github.ref == 'refs/heads/main'
+
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      ECS_CLUSTER_NAME: ${{ vars.ECS_CLUSTER_NAME }}
+      IMAGE_TAG: ${{ inputs.image_tag }}
+      DEPLOYMENT_ACTION: ${{ inputs.action }}
+      API_TEST_PATH: ${{ inputs.api_test_path }}
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Configure AWS Credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          allowed-account-ids: ${{ vars.AWS_ACCOUNT_ID }}
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.13.5"
+          terraform_wrapper: false
+
+      - name: Initialize Terraform
+        working-directory: terraform
+        run: terraform init -input=false
+
+      - name: Retrieve Terraform Outputs
+        working-directory: terraform
+        run: |
+          set -euo pipefail
+
+          for pair in \
+            "VPC_ID:vpc_id" \
+            "FRONTEND_ECR_URL:frontend_ecr_url" \
+            "BACKEND_ECR_URL:backend_ecr_url" \
+            "RDS_ADDRESS:rds_address" \
+            "S3_BUCKET_NAME:s3_bucket_name" \
+            "ECS_EXECUTION_ROLE_ARN:ecs_execution_role_arn" \
+            "ECS_TASK_ROLE_ARN:ecs_task_role_arn" \
+            "ECS_FRONTEND_SG_ID:ecs_frontend_sg_id" \
+            "ECS_BACKEND_SG_ID:ecs_backend_sg_id" \
+            "BLUE_TARGET_GROUP_ARN:blue_target_group_arn" \
+            "GREEN_TARGET_GROUP_ARN:green_target_group_arn" \
+            "PRODUCTION_LISTENER_ARN:alb_listener_arn" \
+            "TEST_LISTENER_ARN:alb_test_listener_arn" \
+            "ALB_ARN:alb_arn" \
+            "ALB_DNS_NAME:alb_dns_name" \
+            "ALB_URL:alb_url" \
+            "BASTION_INSTANCE_ID:bastion_instance_id"
+          do
+            KEY="${pair%%:*}"
+            OUTPUT="${pair#*:}"
+
+            VALUE=$(terraform output -raw "$OUTPUT")
+
+            test -n "$VALUE"
+
+            echo "$KEY=$VALUE" >> "$GITHUB_ENV"
+          done
+
+          SUBNETS=$(terraform output -json private_app_subnet_ids)
+
+          echo "PRIVATE_APP_SUBNET_1=$(echo "$SUBNETS" | jq -er '.[0]')" >> "$GITHUB_ENV"
+
+          echo "PRIVATE_APP_SUBNET_2=$(echo "$SUBNETS" | jq -er '.[1]')" >> "$GITHUB_ENV"
+
+      - name: Retrieve Secret ARNs
+        run: |
+          DB_SECRET=$(aws secretsmanager describe-secret \
+            --secret-id vitmio/database/application \
+            --query ARN --output text)
+
+          APP_SECRET=$(aws secretsmanager describe-secret \
+            --secret-id vitmio/application/secrets \
+            --query ARN --output text)
+
+          echo "RDS_APP_SECRET_ARN=$DB_SECRET" >> "$GITHUB_ENV"
+          echo "APP_SECRET_ARN=$APP_SECRET" >> "$GITHUB_ENV"
+
+      - name: Install Template Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gettext-base
+
+      - name: Validate Deployment Script
+        run: |
+          bash -n ecs/blue-green/deploy.sh
+
+      - name: Execute Blue-Green Operation
+        run: |
+          bash ecs/blue-green/deploy.sh
