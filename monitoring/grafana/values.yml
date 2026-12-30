@@ -1,0 +1,93 @@
+replicas: 1
+
+service:
+  type: ClusterIP
+  port: 80
+
+serviceAccount:
+  create: true
+  name: grafana
+
+ingress:
+  enabled: false
+
+admin:
+  existingSecret: grafana-admin
+  userKey: admin-user
+  passwordKey: admin-password
+
+persistence:
+  enabled: false
+
+env:
+  AWS_REGION: us-east-1
+  AWS_DEFAULT_REGION: us-east-1
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+
+  limits:
+    cpu: 500m
+    memory: 512Mi
+
+grafana.ini:
+  users:
+    allow_sign_up: false
+
+  auth.anonymous:
+    enabled: false
+
+  analytics:
+    reporting_enabled: false
+
+datasources:
+  datasources.yaml:
+    apiVersion: 1
+
+    datasources:
+      - name: Prometheus
+        uid: prometheus
+        type: prometheus
+        access: proxy
+        url: http://prometheus-kube-prometheus-prometheus.monitoring.svc.cluster.local:9090
+        isDefault: true
+        editable: false
+
+      - name: CloudWatch
+        uid: cloudwatch
+        type: cloudwatch
+        access: proxy
+        editable: false
+
+        jsonData:
+          authType: default
+          defaultRegion: us-east-1
+
+dashboardProviders:
+  dashboardproviders.yaml:
+    apiVersion: 1
+
+    providers:
+      - name: default
+        orgId: 1
+        folder: Vitmio
+        type: file
+        disableDeletion: false
+        editable: true
+
+        options:
+          path: /var/lib/grafana/dashboards/default
+
+dashboards:
+  default:
+    node-exporter:
+      gnetId: 1860
+      revision: 37
+      datasource: Prometheus
+
+    kubernetes-cluster:
+      gnetId: 15757
+      revision: 1
+      datasource: Prometheus

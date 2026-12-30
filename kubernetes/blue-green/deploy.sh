@@ -74,17 +74,20 @@ verify_deployment() {
   local COLOR="$2"
   local EXPECTED_IMAGE="$3"
 
+  k rollout status \
+    "deployment/vitmio-$COMPONENT-$COLOR" \
+    --timeout=600s
+
   k get deployment "vitmio-$COMPONENT-$COLOR" \
     -o json |
     jq -e \
       --arg component "$COMPONENT" \
       --arg image "$EXPECTED_IMAGE" '
-        . as $d |
         .status.observedGeneration == .metadata.generation
-        and .spec.replicas == 2
-        and .status.readyReplicas == 2
-        and .status.updatedReplicas == 2
-        and .status.availableReplicas == 2
+        and .spec.replicas >= 2
+        and .status.readyReplicas == .spec.replicas
+        and .status.updatedReplicas == .spec.replicas
+        and .status.availableReplicas == .spec.replicas
         and any(
           .spec.template.spec.containers[];
           .name == $component and .image == $image
@@ -141,7 +144,7 @@ wait_for_endpoints() {
       ')
 
     if [ "$EXPECTED" = "$ACTUAL" ] &&
-       [ "$(echo "$EXPECTED" | jq length)" -eq 2 ]; then
+       [ "$(echo "$EXPECTED" | jq length)" -ge 2 ]; then
 
       echo "$SERVICE Endpoints Verified"
       return 0
@@ -236,8 +239,7 @@ verify_alb_targets() {
       | sort | unique
     ')
 
-  test "$(echo "$EXPECTED" | jq length)" -eq 2
-
+  test "$(echo "$EXPECTED" | jq length)" -ge 2 || return 1
   TARGET_GROUP=$(k get targetgroupbindings \
     -o json |
     jq -er '

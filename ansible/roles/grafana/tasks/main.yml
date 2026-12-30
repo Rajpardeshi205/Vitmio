@@ -1,0 +1,112 @@
+---
+- name: Validate Grafana Configuration
+  ansible.builtin.assert:
+    that:
+      - grafana_chart_version | length > 0
+      - grafana_admin_password | length >= 16
+    fail_msg: "Grafana version or password is invalid"
+  no_log: true
+
+- name: Copy Grafana Configuration
+  ansible.builtin.copy:
+    src: "{{ grafana_values_source }}"
+    dest: "{{ grafana_values_destination }}"
+    owner: ubuntu
+    group: ubuntu
+    mode: "0644"
+
+- name: Configure Grafana
+  become_user: ubuntu
+
+  environment:
+    HOME: /home/ubuntu
+    KUBECONFIG: /home/ubuntu/.kube/config
+
+  block:
+    - name: Verify Monitoring Namespace
+      ansible.builtin.command:
+        cmd: kubectl get namespace {{ monitoring_namespace }}
+      changed_when: false
+
+    - name: Verify Prometheus Service
+      ansible.builtin.command:
+        cmd: >
+          kubectl get service
+          prometheus-kube-prometheus-prometheus
+          -n {{ monitoring_namespace }}
+      changed_when: false
+
+    - name: Create Grafana Admin Secret
+      ansible.builtin.command:
+        argv:
+          - kubectl
+          - apply
+          - -f
+          - "-"
+        stdin: "{{ grafana_secret_manifest | to_json }}"
+      vars:
+        grafana_secret_manifest:
+          apiVersion: v1
+          kind: Secret
+          metadata:
+            name: grafana-admin
+            namespace: "{{ monitoring_namespace }}"
+          type: Opaque
+          stringData:
+            admin-user: "{{ grafana_admin_user }}"
+            admin-password: "{{ grafana_admin_password }}"
+      no_log: true
+
+    - name: Add Grafana Helm Repository
+      ansible.builtin.command:
+        argv:
+          - helm
+          - repo
+          - add
+          - grafana
+          - "{{ grafana_helm_repo }}"
+          - --force-update
+      changed_when: false
+
+    - name: Update Helm Repositories
+      ansible.builtin.command:
+        cmd: helm repo update
+      changed_when: false
+
+    - name: Install Grafana
+      ansible.builtin.command:
+        argv:
+          - helm
+          - upgrade
+          - --install
+          - "{{ grafana_release_name }}"
+          - grafana/grafana
+          - --namespace
+          - "{{ monitoring_namespace }}"
+          - --version
+          - "{{ grafana_chart_version }}"
+          - --values
+          - "{{ grafana_values_destination }}"
+          - --wait
+          - --timeout
+          - 10m
+
+    - name: Verify Grafana Deployment
+      ansible.builtin.command:
+        cmd: >
+          kubectl rollout status deployment/grafana
+          -n {{ monitoring_namespace }}
+          --timeout=300s
+      changed_when: false
+
+    - name: Verify Grafana Service
+      ansible.builtin.command:
+        cmd: >
+          kubectl get service grafana
+          -n {{ monitoring_namespace }}
+      register: grafana_service
+      changed_when: false
+
+    - name: Display Grafana Service
+      ansible.builtin.debug:
+        var: grafana_service.stdout_lines

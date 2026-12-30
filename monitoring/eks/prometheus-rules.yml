@@ -1,0 +1,151 @@
+# yaml-language-server: $schema=none
+
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+
+metadata:
+  name: vitmio-alert-rules
+  namespace: monitoring
+
+  labels:
+    release: prometheus
+
+spec:
+  groups:
+    - name: vitmio.application.rules
+
+      rules:
+        - alert: VitmioHighContainerCPU
+
+          expr: |
+            (
+              sum by (namespace, pod, container) (
+                rate(container_cpu_usage_seconds_total{
+                  namespace="vitmio",
+                  container!="",
+                  container!="POD"
+                }[5m])
+              )
+              /
+              sum by (namespace, pod, container) (
+                kube_pod_container_resource_requests{
+                  namespace="vitmio",
+                  resource="cpu",
+                  unit="core"
+                }
+              )
+            ) > 0.9
+
+          for: 5m
+
+          labels:
+            severity: warning
+
+          annotations:
+            summary: "High CPU usage in {{ $labels.pod }}"
+            description: "CPU usage exceeds 90% of requested CPU."
+
+        - alert: VitmioHighContainerMemory
+
+          expr: |
+            (
+              sum by (namespace, pod, container) (
+                container_memory_working_set_bytes{
+                  namespace="vitmio",
+                  container!="",
+                  container!="POD"
+                }
+              )
+              /
+              sum by (namespace, pod, container) (
+                kube_pod_container_resource_limits{
+                  namespace="vitmio",
+                  resource="memory",
+                  unit="byte"
+                }
+              )
+            ) > 0.85
+
+          for: 5m
+
+          labels:
+            severity: warning
+
+          annotations:
+            summary: "High memory usage in {{ $labels.pod }}"
+            description: "Memory usage exceeds 85% of container limit."
+
+        - alert: VitmioContainerRestarting
+
+          expr: |
+            increase(
+              kube_pod_container_status_restarts_total{
+                namespace="vitmio"
+              }[10m]
+            ) > 3
+
+          for: 2m
+
+          labels:
+            severity: critical
+
+          annotations:
+            summary: "Container repeatedly restarting"
+            description: "Pod {{ $labels.pod }} has repeated restarts."
+
+        - alert: VitmioPodPending
+
+          expr: |
+            kube_pod_status_phase{
+              namespace="vitmio",
+              phase="Pending"
+            } == 1
+
+          for: 5m
+
+          labels:
+            severity: warning
+
+          annotations:
+            summary: "Pod stuck in Pending state"
+            description: "Pod {{ $labels.pod }} is pending."
+
+        - alert: VitmioDeploymentUnavailable
+
+          expr: |
+            kube_deployment_spec_replicas{
+              namespace="vitmio"
+            }
+            >
+            kube_deployment_status_replicas_available{
+              namespace="vitmio"
+            }
+
+          for: 5m
+
+          labels:
+            severity: critical
+
+          annotations:
+            summary: "Deployment has unavailable replicas"
+            description: "{{ $labels.deployment }} has insufficient available replicas."
+
+        - alert: VitmioHPAMaxReplicas
+
+          expr: |
+            kube_horizontalpodautoscaler_status_current_replicas{
+              namespace="vitmio"
+            }
+            >=
+            kube_horizontalpodautoscaler_spec_max_replicas{
+              namespace="vitmio"
+            }
+
+          for: 10m
+
+          labels:
+            severity: warning
+
+          annotations:
+            summary: "HPA maximum replica count reached"
+            description: "{{ $labels.horizontalpodautoscaler }} has reached its scaling limit."

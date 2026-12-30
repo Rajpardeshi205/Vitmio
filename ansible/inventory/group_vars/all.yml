@@ -64,3 +64,25 @@ prometheus_chart_version: "{{ lookup('env', 'PROMETHEUS_CHART_VERSION') }}"
 prometheus_values_source: "{{ playbook_dir }}/../../monitoring/prometheus/values.yml"
 
 prometheus_values_destination: /opt/vitmio/prometheus-values.yml
+
+# Grafana Configuration
+
+grafana_release_name: grafana
+
+grafana_helm_repo: https://grafana.github.io/helm-charts
+
+grafana_chart_version: "{{ lookup('env', 'GRAFANA_CHART_VERSION') }}"
+
+grafana_admin_user: admin
+
+grafana_admin_password: "{{ lookup('env', 'GRAFANA_ADMIN_PASSWORD') }}"
+
+grafana_values_source: "{{ playbook_dir }}/../../monitoring/grafana/values.yml"
+
+grafana_values_destination: /opt/vitmio/grafana-values.yml
+
+# EKS Monitoring Configuration
+
+eks_monitoring_source: "{{ playbook_dir }}/../../monitoring/eks"
+
+eks_monitoring_destination: /opt/vitmio/monitoring/eks

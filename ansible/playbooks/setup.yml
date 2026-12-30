@@ -35,6 +35,12 @@
     - role: prometheus
       tags: prometheus
 
+    - role: grafana
+      tags: grafana
+
+    - role: eks_monitoring
+      tags: eks_monitoring
+
   post_tasks:
     - name: Display Configuration Status
       ansible.builtin.debug:

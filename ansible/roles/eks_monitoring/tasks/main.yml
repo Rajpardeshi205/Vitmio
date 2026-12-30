@@ -1,0 +1,52 @@
+---
+- name: Create EKS Monitoring Directory
+  ansible.builtin.file:
+    path: "{{ eks_monitoring_destination }}"
+    state: directory
+    owner: ubuntu
+    group: ubuntu
+    mode: "0755"
+
+- name: Copy EKS Monitoring Manifests
+  ansible.builtin.copy:
+    src: "{{ eks_monitoring_source }}/"
+    dest: "{{ eks_monitoring_destination }}/"
+    owner: ubuntu
+    group: ubuntu
+    mode: "0644"
+
+- name: Configure EKS Monitoring
+  become_user: ubuntu
+
+  environment:
+    HOME: /home/ubuntu
+    KUBECONFIG: /home/ubuntu/.kube/config
+
+  block:
+    - name: Verify Prometheus Rule CRD
+      ansible.builtin.command:
+        cmd: >
+          kubectl get crd
+          prometheusrules.monitoring.coreos.com
+      changed_when: false
+
+    - name: Apply Prometheus Alert Rules
+      ansible.builtin.command:
+        cmd: >
+          kubectl apply
+          -f {{ eks_monitoring_destination }}/prometheus-rules.yml
+
+    - name: Verify Prometheus Alert Rules
+      ansible.builtin.command:
+        cmd: kubectl get prometheusrules -n monitoring
+      register: prometheus_rules
+      changed_when: false
+
+    - name: Display Prometheus Alert Rules
+      ansible.builtin.debug:
+        var: prometheus_rules.stdout_lines
+
+    - name: Verify Metrics Server
+      ansible.builtin.command:
+        cmd: kubectl get --raw /apis/metrics.k8s.io/v1beta1/nodes
+      changed_when: false
