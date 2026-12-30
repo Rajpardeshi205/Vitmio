@@ -72,13 +72,24 @@ jobs:
       - name: Retrieve Terraform Outputs
         working-directory: terraform
         run: |
-          echo "BASTION_INSTANCE_ID=$(terraform output -raw bastion_instance_id)" >> "$GITHUB_ENV"
+          set -euo pipefail
 
-          echo "EBS_VOLUME_ID=$(terraform output -raw ebs_volume_id)" >> "$GITHUB_ENV"
+          for pair in \
+            "BASTION_INSTANCE_ID:bastion_instance_id" \
+            "EBS_VOLUME_ID:ebs_volume_id" \
+            "RDS_ENDPOINT:rds_address" \
+            "RDS_MASTER_SECRET_ARN:rds_secret_arn" \
+            "VPC_ID:vpc_id"
+          do
+            KEY="${pair%%:*}"
+            OUTPUT="${pair#*:}"
 
-          echo "RDS_ENDPOINT=$(terraform output -raw rds_address)" >> "$GITHUB_ENV"
+            VALUE=$(terraform output -raw "$OUTPUT")
 
-          echo "RDS_MASTER_SECRET_ARN=$(terraform output -raw rds_secret_arn)" >> "$GITHUB_ENV"
+            test -n "$VALUE"
+
+            echo "$KEY=$VALUE" >> "$GITHUB_ENV"
+          done
 
       - name: Verify S3 Transfer Bucket
         run: |
@@ -115,9 +126,35 @@ jobs:
       - name: Test Ansible Connectivity
         working-directory: ansible
         run: |
-          ansible bastion -m ping
+          ansible bastion \
+            --limit "$BASTION_INSTANCE_ID" \
+            -m ping
 
       - name: Configure Bastion Server
         working-directory: ansible
         run: |
-          ansible-playbook playbooks/setup.yml
+          ansible-playbook playbooks/setup.yml \
+            --limit "$BASTION_INSTANCE_ID"
+
+      - name: Retrieve Application Secret ARN
+        run: |
+          SECRET_ARN=$(aws secretsmanager describe-secret \
+            --secret-id vitmio/database/application \
+            --query ARN \
+            --output text)
+
+          test -n "$SECRET_ARN"
+
+          echo "RDS_APP_SECRET_ARN=$SECRET_ARN" >> "$GITHUB_ENV"
+
+      - name: Initialize Application Database
+        working-directory: ansible
+        run: |
+          ansible-playbook playbooks/database.yml \
+            --limit "$BASTION_INSTANCE_ID"
+
+      - name: Display Configuration Status
+        run: |
+          echo "Bastion Configuration Completed"
+          echo "EKS Add-Ons Configuration Completed"
+          echo "RDS Database Initialization Completed"
