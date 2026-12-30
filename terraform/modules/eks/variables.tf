@@ -1,0 +1,65 @@
+variable "project_name" {
+  type = string
+}
+
+variable "cluster_name" {
+  type = string
+}
+
+variable "cluster_role_arn" {
+  type = string
+}
+
+variable "node_role_arn" {
+  type = string
+}
+
+variable "private_app_subnet_ids" {
+  type = list(string)
+}
+
+variable "eks_node_sg_id" {
+  type = string
+}
+
+variable "admin_cidr" {
+  type = string
+}
+
+variable "instance_types" {
+  type    = list(string)
+  default = ["t3.medium"]
+}
+
+variable "min_size" {
+  type    = number
+  default = 1
+}
+
+variable "desired_size" {
+  type    = number
+  default = 2
+}
+
+variable "max_size" {
+  type    = number
+  default = 4
+}
+
+variable "disk_size" {
+  type    = number
+  default = 30
+}
+
+variable "kubernetes_version" {
+  type    = string
+  default = null
+}
+
+variable "s3_access_policy_arn" {
+  type = string
+}
+
+variable "bastion_role_arn" {
+  type = string
+}
