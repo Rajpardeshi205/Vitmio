@@ -45,3 +45,13 @@ output "blue_target_group_arn_suffix" {
 output "green_target_group_arn_suffix" {
   value = aws_lb_target_group.main["green"].arn_suffix
 }
+
+output "test_listener_arn" {
+  description = "Blue-green test listener ARN"
+  value       = aws_lb_listener.test.arn
+}
+
+output "test_url" {
+  description = "Blue-green application test URL"
+  value       = "http://${aws_lb.main.dns_name}:8080"
+}

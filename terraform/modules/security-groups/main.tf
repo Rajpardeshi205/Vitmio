@@ -178,3 +178,17 @@ resource "aws_security_group" "rds" {
     Name = "${var.project_name}-rds-sg"
   }
 }
+
+# Allow Blue-Green Testing From Bastion
+
+resource "aws_vpc_security_group_ingress_rule" "alb_test" {
+  security_group_id = aws_security_group.alb.id
+
+  description = "Allow blue-green testing from bastion"
+
+  referenced_security_group_id = aws_security_group.bastion.id
+
+  from_port   = 8080
+  to_port     = 8080
+  ip_protocol = "tcp"
+}

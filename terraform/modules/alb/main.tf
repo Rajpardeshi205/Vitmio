@@ -79,3 +79,29 @@ resource "aws_lb_listener" "http" {
     Name = "${var.project_name}-http-listener"
   }
 }
+
+# Blue-Green Test Listener
+
+resource "aws_lb_listener" "test" {
+  load_balancer_arn = aws_lb.main.arn
+
+  port     = 8080
+  protocol = "HTTP"
+
+  default_action {
+    type             = "forward"
+    target_group_arn = aws_lb_target_group.green.arn
+  }
+
+  lifecycle {
+    ignore_changes = [
+      default_action
+    ]
+  }
+
+  tags = {
+    Name        = "${var.project_name}-test-listener"
+    Project     = var.project_name
+    Environment = "Testing"
+  }
+}

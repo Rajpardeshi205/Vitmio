@@ -191,3 +191,17 @@ output "ecs_frontend_sg_id" {
 output "ecs_backend_sg_id" {
   value = module.security_groups.ecs_backend_sg_id
 }
+
+output "eks_alb_controller_role_arn" {
+  value = module.eks.alb_controller_role_arn
+}
+
+output "alb_test_listener_arn" {
+  description = "ALB test listener ARN"
+  value       = module.alb.test_listener_arn
+}
+
+output "alb_test_url" {
+  description = "ALB blue-green test URL"
+  value       = module.alb.test_url
+}
