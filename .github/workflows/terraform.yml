@@ -53,8 +53,6 @@ jobs:
       TF_VAR_eks_desired_size: "2"
       TF_VAR_eks_max_size: "4"
 
-      TF_VAR_public_key_path: ${{ runner.temp }}/vitmio-key.pub
-
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
@@ -90,8 +88,14 @@ jobs:
           SSH_PUBLIC_KEY: ${{ vars.BASTION_SSH_PUBLIC_KEY }}
         run: |
           test -n "$SSH_PUBLIC_KEY"
-          printf '%s\n' "$SSH_PUBLIC_KEY" > "$TF_VAR_public_key_path"
-          ssh-keygen -l -f "$TF_VAR_public_key_path"
+
+          KEY_PATH="$RUNNER_TEMP/vitmio-key.pub"
+
+          printf '%s\n' "$SSH_PUBLIC_KEY" > "$KEY_PATH"
+
+          ssh-keygen -l -f "$KEY_PATH"
+
+          echo "TF_VAR_public_key_path=$KEY_PATH" >> "$GITHUB_ENV"
 
       - name: Terraform Init
         run: terraform init -input=false
@@ -118,4 +122,4 @@ jobs:
         if: always()
         run: |
           rm -f tfplan
-          rm -f "$TF_VAR_public_key_path"
+          rm -f "$RUNNER_TEMP/vitmio-key.pub"
