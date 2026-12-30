@@ -1,0 +1,121 @@
+name: Terraform Infrastructure
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "Select Terraform Action"
+        required: true
+        default: "plan"
+        type: choice
+        options:
+          - plan
+          - apply
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: vitmio-terraform
+  cancel-in-progress: false
+
+jobs:
+  terraform:
+    name: Terraform AWS Infrastructure
+    runs-on: ubuntu-latest
+
+    if: github.ref == 'refs/heads/main'
+
+    defaults:
+      run:
+        working-directory: terraform
+
+    env:
+      TF_IN_AUTOMATION: "true"
+      TF_INPUT: "false"
+
+      TF_VAR_admin_cidr: ${{ vars.TF_ADMIN_CIDR }}
+      TF_VAR_bucket_name: ${{ vars.TF_BUCKET_NAME }}
+      TF_VAR_db_name: ${{ vars.TF_DB_NAME }}
+      TF_VAR_db_username: ${{ vars.TF_DB_USERNAME }}
+      TF_VAR_alert_email: ${{ vars.TF_ALERT_EMAIL }}
+
+      TF_VAR_bastion_instance_type: t3.micro
+      TF_VAR_db_instance_class: db.t4g.micro
+      TF_VAR_ebs_volume_size: "10"
+
+      TF_VAR_ecs_min_size: "0"
+      TF_VAR_ecs_desired_capacity: "0"
+      TF_VAR_ecs_max_size: "4"
+
+      TF_VAR_eks_min_size: "1"
+      TF_VAR_eks_desired_size: "2"
+      TF_VAR_eks_max_size: "4"
+
+      TF_VAR_public_key_path: ${{ runner.temp }}/vitmio-key.pub
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Configure AWS Credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Verify AWS Account
+        env:
+          EXPECTED_ACCOUNT: ${{ vars.AWS_ACCOUNT_ID }}
+        run: |
+          ACCOUNT_ID=$(aws sts get-caller-identity \
+            --query Account --output text)
+
+          if [ "$ACCOUNT_ID" != "$EXPECTED_ACCOUNT" ]; then
+            echo "Incorrect AWS Account"
+            exit 1
+          fi
+
+          echo "AWS Account Verified"
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.13.5"
+          terraform_wrapper: false
+
+      - name: Create SSH Public Key File
+        env:
+          SSH_PUBLIC_KEY: ${{ vars.BASTION_SSH_PUBLIC_KEY }}
+        run: |
+          test -n "$SSH_PUBLIC_KEY"
+          printf '%s\n' "$SSH_PUBLIC_KEY" > "$TF_VAR_public_key_path"
+          ssh-keygen -l -f "$TF_VAR_public_key_path"
+
+      - name: Terraform Init
+        run: terraform init -input=false
+
+      - name: Terraform Validate
+        run: terraform validate
+
+      - name: Terraform Plan
+        run: |
+          terraform plan \
+            -input=false \
+            -lock-timeout=5m \
+            -out=tfplan
+
+      - name: Terraform Apply
+        if: inputs.action == 'apply'
+        run: |
+          terraform apply \
+            -input=false \
+            -lock-timeout=5m \
+            tfplan
+
+      - name: Remove Temporary Files
+        if: always()
+        run: |
+          rm -f tfplan
+          rm -f "$TF_VAR_public_key_path"
