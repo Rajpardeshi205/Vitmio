@@ -18,6 +18,10 @@ jobs:
 
     if: github.ref == 'refs/heads/main'
 
+    defaults:
+      run:
+        shell: bash
+
     env:
       AWS_REGION: ${{ vars.AWS_REGION }}
       ANSIBLE_SSM_BUCKET: ${{ vars.ANSIBLE_SSM_BUCKET }}
@@ -35,7 +39,23 @@ jobs:
         with:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION }}
-          allowed-account-ids: ${{ vars.AWS_ACCOUNT_ID }}
+
+      - name: Verify AWS Account
+        env:
+          EXPECTED_ACCOUNT: ${{ vars.AWS_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+
+          ACTUAL_ACCOUNT=$(aws sts get-caller-identity \
+            --query Account \
+            --output text)
+
+          if [ "$ACTUAL_ACCOUNT" != "$EXPECTED_ACCOUNT" ]; then
+            echo "AWS Account Verification Failed"
+            exit 1
+          fi
+
+          echo "AWS Account Verified Successfully"
 
       - name: Setup Python
         uses: actions/setup-python@v5
@@ -82,9 +102,8 @@ jobs:
             "EBS_VOLUME_ID:ebs_volume_id" \
             "RDS_ENDPOINT:rds_address" \
             "RDS_MASTER_SECRET_ARN:rds_secret_arn" \
-            "VPC_ID:vpc_id"
+            "VPC_ID:vpc_id" \
             "SNS_TOPIC_ARN:sns_topic_arn"
-
           do
             KEY="${pair%%:*}"
             OUTPUT="${pair#*:}"
@@ -94,12 +113,18 @@ jobs:
             test -n "$VALUE"
 
             echo "$KEY=$VALUE" >> "$GITHUB_ENV"
+
+            echo "Successfully Loaded: $KEY"
           done
+
+          echo "All Terraform Outputs Retrieved Successfully"
 
       - name: Verify S3 Transfer Bucket
         run: |
           aws s3api head-bucket \
             --bucket "$ANSIBLE_SSM_BUCKET"
+
+          echo "S3 Transfer Bucket Verified Successfully"
 
       - name: Verify Bastion SSM Connectivity
         run: |
@@ -143,6 +168,8 @@ jobs:
 
       - name: Retrieve Application Secret ARN
         run: |
+          set -euo pipefail
+
           SECRET_ARN=$(aws secretsmanager describe-secret \
             --secret-id vitmio/database/application \
             --query ARN \
@@ -151,6 +178,8 @@ jobs:
           test -n "$SECRET_ARN"
 
           echo "RDS_APP_SECRET_ARN=$SECRET_ARN" >> "$GITHUB_ENV"
+
+          echo "Database Application Secret ARN Retrieved"
 
       - name: Initialize Application Database
         working-directory: ansible
