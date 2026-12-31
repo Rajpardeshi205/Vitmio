@@ -19,19 +19,19 @@ output "http_listener_arn" {
 }
 
 output "blue_target_group_arn" {
-  value = aws_lb_target_group.main["blue"].arn
+  value = try(aws_lb_target_group.main["blue"].arn, null)
 }
 
 output "green_target_group_arn" {
-  value = aws_lb_target_group.main["green"].arn
+  value = try(aws_lb_target_group.main["green"].arn, null)
 }
 
 output "blue_target_group_name" {
-  value = aws_lb_target_group.main["blue"].name
+  value = try(aws_lb_target_group.main["blue"].name, null)
 }
 
 output "green_target_group_name" {
-  value = aws_lb_target_group.main["green"].name
+  value = try(aws_lb_target_group.main["green"].name, null)
 }
 
 output "alb_arn_suffix" {
@@ -39,11 +39,11 @@ output "alb_arn_suffix" {
 }
 
 output "blue_target_group_arn_suffix" {
-  value = aws_lb_target_group.main["blue"].arn_suffix
+  value = try(aws_lb_target_group.main["blue"].arn_suffix, null)
 }
 
 output "green_target_group_arn_suffix" {
-  value = aws_lb_target_group.main["green"].arn_suffix
+  value = try(aws_lb_target_group.main["green"].arn_suffix, null)
 }
 
 output "test_listener_arn" {
@@ -53,5 +53,5 @@ output "test_listener_arn" {
 
 output "test_url" {
   description = "Blue-green application test URL"
-  value       = "http://${aws_lb.main.dns_name}:8080"
+  value       = try("http://${aws_lb.main.dns_name}:8080", null)
 }

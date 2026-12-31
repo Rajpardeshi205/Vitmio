@@ -27,5 +27,8 @@ output "db_arn" {
 }
 
 output "db_secret_arn" {
-  value = aws_db_instance.main.master_user_secret[0].secret_arn
+  value = try(
+    aws_db_instance.main.master_user_secret[0].secret_arn,
+    null
+  )
 }

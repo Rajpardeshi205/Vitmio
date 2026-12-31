@@ -15,7 +15,10 @@ output "cluster_version" {
 }
 
 output "cluster_security_group_id" {
-  value = aws_eks_cluster.main.vpc_config[0].cluster_security_group_id
+  value = try(
+    aws_eks_cluster.main.vpc_config[0].cluster_security_group_id,
+    null
+  )
 }
 
 output "node_group_name" {
@@ -27,10 +30,10 @@ output "node_group_arn" {
 }
 
 output "node_group_asg_names" {
-  value = flatten([
+  value = try(flatten([
     for resource in aws_eks_node_group.main.resources :
     resource.autoscaling_groups[*].name
-  ])
+  ]), [])
 }
 
 output "backend_pod_role_arn" {

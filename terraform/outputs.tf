@@ -7,11 +7,11 @@ output "s3_bucket_arn" {
 }
 
 output "frontend_ecr_url" {
-  value = module.ecr.repository_urls["frontend"]
+  value = try(module.ecr.repository_urls["frontend"], null)
 }
 
 output "backend_ecr_url" {
-  value = module.ecr.repository_urls["backend"]
+  value = try(module.ecr.repository_urls["backend"], null)
 }
 
 output "rds_endpoint" {
@@ -83,7 +83,7 @@ output "alb_dns_name" {
 }
 
 output "alb_url" {
-  value = "http://${module.alb.alb_dns_name}"
+  value = try("http://${module.alb.alb_dns_name}", null)
 }
 
 output "alb_arn" {
