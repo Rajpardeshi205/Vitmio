@@ -364,6 +364,32 @@ if [ "$DEPLOYMENT_ACTION" = "initialize" ]; then
 
 fi
 
+# Deploy Green Without Switching Production Traffic
+
+if [ "$DEPLOYMENT_ACTION" = "preview" ]; then
+
+  echo "Deploying Green Standby Environment"
+
+  deploy_environment green
+
+  verify_environment green
+
+  k apply -f preview-service.yml
+
+  switch_service frontend-preview green
+
+  wait_for_endpoints frontend-preview green
+
+  test_application \
+    "http://frontend-preview.vitmio.svc.cluster.local"
+
+  echo "Green Environment Deployment Successful"
+  echo "Existing Production Traffic Remains Unchanged"
+
+  exit 0
+
+fi
+
 # Identify Active Environment
 
 ACTIVE=$(k get service frontend \
