@@ -204,11 +204,23 @@ jobs:
                   test "$(kubectl config view --minify \
                   -o jsonpath='{{.clusters[0].cluster.server}}')" = {shlex.quote(endpoint)}
 
-                  kubectl delete ingress --all -n vitmio \
-                    --ignore-not-found --timeout=600s
+                    if [ -n "$(kubectl get namespace vitmio --ignore-not-found -o name)" ]; then
 
-                  kubectl delete namespace vitmio monitoring \
-                    --ignore-not-found --timeout=600s
+                    kubectl delete ingress --all -n vitmio \
+                        --ignore-not-found --timeout=600s
+
+                    fi
+
+                    echo "Verifying Kubernetes External Resources"
+
+                    test -z "$(kubectl get ingress -A -o name)"
+
+                    test -z "$(kubectl get svc -A \
+                    -o jsonpath='{{.items[?(@.spec.type=="LoadBalancer")].metadata.name}}')"
+
+                    test -z "$(kubectl get pv -o name)"
+
+                    echo "Kubernetes External Resource Checks Completed"
                   """
 
                   command = ssm.send_command(
