@@ -50,12 +50,12 @@ jobs:
       TF_VAR_ecs_instance_type: c7i-flex.large
       TF_VAR_ecs_min_size: "0"
       TF_VAR_ecs_desired_capacity: "0"
-      TF_VAR_ecs_max_size: "4"
+      TF_VAR_ecs_max_size: "2"
 
       TF_VAR_eks_instance_types: '["m7i-flex.large"]'
       TF_VAR_eks_min_size: "1"
-      TF_VAR_eks_desired_size: "2"
-      TF_VAR_eks_max_size: "4"
+      TF_VAR_eks_desired_size: "1"
+      TF_VAR_eks_max_size: "1"
 
       TF_STATE_BUCKET: vitmio-terraform-state-raj-2026
       TF_STATE_KEY: vitmio/terraform.tfstate

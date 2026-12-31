@@ -111,11 +111,7 @@ resource "aws_eks_node_group" "main" {
     workload    = "application"
   }
 
-  lifecycle {
-    ignore_changes = [
-      scaling_config[0].desired_size
-    ]
-  }
+
 
   tags = {
     Name    = "${var.project_name}-node-group"
