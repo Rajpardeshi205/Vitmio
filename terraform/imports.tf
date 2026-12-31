@@ -450,12 +450,6 @@ import {
   id = "vitmio-ecs-cluster"
 }
 
-# ECS Capacity Provider
-
-import {
-  to = module.ecs.aws_ecs_capacity_provider.main
-  id = "vitmio-ecs-capacity-provider"
-}
 
 # ECS Cluster Capacity Provider Association
 
@@ -760,6 +754,7 @@ import {
   id = "sgr-061ef993ac6d08eb0"
 }
 
+# ECS Capacity Provider
 import {
   to = module.ecs.aws_ecs_capacity_provider.main
   id = "arn:aws:ecs:us-east-1:594650680682:capacity-provider/vitmio-ecs-capacity-provider"
