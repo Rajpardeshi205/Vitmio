@@ -33,6 +33,7 @@
     "deploymentController": {
         "type": "ECS"
     },
+    "availabilityZoneRebalancing": "DISABLED",
     "deploymentConfiguration": {
         "maximumPercent": 100,
         "minimumHealthyPercent": 50,

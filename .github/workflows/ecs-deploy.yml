@@ -321,6 +321,7 @@ jobs:
               --cluster "$ECS_CLUSTER_NAME" \
               --service vitmio-backend-service \
               --task-definition "$BACKEND_TASK_DEFINITION_ARN" \
+              --availability-zone-rebalancing DISABLED \
               --deployment-configuration \
                 'maximumPercent=100,minimumHealthyPercent=50,deploymentCircuitBreaker={enable=true,rollback=true}'
 
@@ -356,6 +357,7 @@ jobs:
               --cluster "$ECS_CLUSTER_NAME" \
               --service vitmio-frontend-service \
               --task-definition "$FRONTEND_TASK_DEFINITION_ARN" \
+              --availability-zone-rebalancing DISABLED \
               --deployment-configuration \
                 'maximumPercent=100,minimumHealthyPercent=50,deploymentCircuitBreaker={enable=true,rollback=true}'
 
