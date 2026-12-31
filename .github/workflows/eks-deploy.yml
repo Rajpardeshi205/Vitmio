@@ -67,18 +67,16 @@ jobs:
 
       - name: Retrieve Secret ARNs
         run: |
-          DB_SECRET=$(aws secretsmanager describe-secret \
-            --secret-id vitmio/database/application \
-            --query ARN \
-            --output text)
+          mkdir -p /tmp/vitmio-manifests
 
-          APP_SECRET=$(aws secretsmanager describe-secret \
-            --secret-id vitmio/application/secrets \
-            --query ARN \
-            --output text)
+          for FILE in kubernetes/*.yml; do
 
-          echo "RDS_APP_SECRET_ARN=$DB_SECRET" >> "$GITHUB_ENV"
-          echo "APP_SECRET_ARN=$APP_SECRET" >> "$GITHUB_ENV"
+            envsubst \
+              '${FRONTEND_ECR_URL} ${BACKEND_ECR_URL} ${IMAGE_TAG} ${RDS_ADDRESS} ${S3_BUCKET_NAME} ${RDS_APP_SECRET_ARN}' \
+              < "$FILE" \
+              > "/tmp/vitmio-manifests/$(basename "$FILE")"
+
+          done
 
       - name: Verify Docker Images
         run: |
@@ -104,7 +102,7 @@ jobs:
           for FILE in kubernetes/*.yml; do
 
             envsubst \
-              '${FRONTEND_ECR_URL} ${BACKEND_ECR_URL} ${IMAGE_TAG} ${RDS_ADDRESS} ${S3_BUCKET_NAME} ${RDS_APP_SECRET_ARN} ${APP_SECRET_ARN}' \
+              '${FRONTEND_ECR_URL} ${BACKEND_ECR_URL} ${IMAGE_TAG} ${RDS_ADDRESS} ${S3_BUCKET_NAME} ${RDS_APP_SECRET_ARN}' \
               < "$FILE" \
               > "/tmp/vitmio-manifests/$(basename "$FILE")"
 

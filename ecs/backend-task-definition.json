@@ -64,22 +64,6 @@
                 {
                     "name": "DB_PASSWORD",
                     "valueFrom": "${RDS_APP_SECRET_ARN}:password::"
-                },
-                {
-                    "name": "RAZORPAY_KEY_ID",
-                    "valueFrom": "${APP_SECRET_ARN}:RAZORPAY_KEY_ID::"
-                },
-                {
-                    "name": "RAZORPAY_KEY_SECRET",
-                    "valueFrom": "${APP_SECRET_ARN}:RAZORPAY_KEY_SECRET::"
-                },
-                {
-                    "name": "RAZORPAY_WEBHOOK_SECRET",
-                    "valueFrom": "${APP_SECRET_ARN}:RAZORPAY_WEBHOOK_SECRET::"
-                },
-                {
-                    "name": "ADMIN_API_KEY",
-                    "valueFrom": "${APP_SECRET_ARN}:ADMIN_API_KEY::"
                 }
             ],
             "logConfiguration": {

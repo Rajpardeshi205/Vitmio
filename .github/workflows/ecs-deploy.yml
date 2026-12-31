@@ -81,12 +81,11 @@ jobs:
             --secret-id vitmio/database/application \
             --query ARN --output text)
 
-          APP_SECRET=$(aws secretsmanager describe-secret \
-            --secret-id vitmio/application/secrets \
-            --query ARN --output text)
+          test -n "$DB_SECRET"
 
           echo "RDS_APP_SECRET_ARN=$DB_SECRET" >> "$GITHUB_ENV"
-          echo "APP_SECRET_ARN=$APP_SECRET" >> "$GITHUB_ENV"
+
+          echo "Database Application Secret ARN Retrieved Successfully"
 
       - name: Verify Docker Images
         run: |
