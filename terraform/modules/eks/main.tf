@@ -402,3 +402,10 @@ resource "aws_eks_pod_identity_association" "alertmanager" {
     aws_iam_role_policy.alertmanager_sns
   ]
 }
+
+# Attach Application Secrets Policy To Backend Pod Role
+
+resource "aws_iam_role_policy_attachment" "backend_secrets" {
+  role       = aws_iam_role.backend_pod.name
+  policy_arn = var.application_secrets_policy_arn
+}

@@ -68,3 +68,8 @@ variable "sns_topic_arn" {
   description = "SNS Topic ARN For Alertmanager Notifications"
   type        = string
 }
+
+variable "application_secrets_policy_arn" {
+  description = "IAM Policy ARN For Application Secrets Access"
+  type        = string
+}

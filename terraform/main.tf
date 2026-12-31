@@ -191,6 +191,8 @@ module "eks" {
   bastion_role_arn = module.iam.bastion_role_arn
   sns_topic_arn    = module.cloudwatch.sns_topic_arn
 
+  application_secrets_policy_arn = module.iam.application_secrets_policy_arn
+
   depends_on = [
     module.iam,
     module.vpc
