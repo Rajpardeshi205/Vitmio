@@ -20,10 +20,8 @@ resource "aws_ecr_repository" "main" {
 }
 
 resource "aws_ecr_lifecycle_policy" "main" {
-  for_each = aws_ecr_repository.main
-
-  repository = each.value.name
-
+  for_each   = var.repositories
+  repository = aws_ecr_repository.main[each.key].name
   policy = jsonencode({
     rules = [
       {
