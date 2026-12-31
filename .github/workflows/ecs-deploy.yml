@@ -21,12 +21,18 @@ jobs:
     name: Deploy Vitmio To ECS
     runs-on: ubuntu-latest
     if: github.ref == 'refs/heads/main'
+    timeout-minutes: 45
+
+    defaults:
+      run:
+        shell: bash
 
     env:
       AWS_REGION: ${{ vars.AWS_REGION }}
       ECS_CLUSTER_NAME: ${{ vars.ECS_CLUSTER_NAME }}
       IMAGE_TAG: ${{ inputs.image_tag }}
       BACKEND_HOST: backend.vitmio.local
+      AWS_PAGER: ""
 
     steps:
       - name: Checkout Repository
@@ -37,7 +43,18 @@ jobs:
         with:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION }}
-          allowed-account-ids: ${{ vars.AWS_ACCOUNT_ID }}
+
+      - name: Verify AWS Account
+        env:
+          EXPECTED_ACCOUNT: ${{ vars.AWS_ACCOUNT_ID }}
+        run: |
+          ACTUAL_ACCOUNT=$(aws sts get-caller-identity \
+            --query Account \
+            --output text)
+
+          test "$ACTUAL_ACCOUNT" = "$EXPECTED_ACCOUNT"
+
+          echo "AWS Account Verified Successfully"
 
       - name: Setup Terraform
         uses: hashicorp/setup-terraform@v3
@@ -67,6 +84,9 @@ jobs:
             KEY="${pair%%:*}"
             OUTPUT="${pair#*:}"
             VALUE=$(terraform output -raw "$OUTPUT")
+
+            test -n "$VALUE"
+
             echo "$KEY=$VALUE" >> "$GITHUB_ENV"
           done
 
@@ -79,9 +99,10 @@ jobs:
         run: |
           DB_SECRET=$(aws secretsmanager describe-secret \
             --secret-id vitmio/database/application \
-            --query ARN --output text)
+            --query ARN \
+            --output text)
 
-          test -n "$DB_SECRET"
+          [[ "$DB_SECRET" == arn:* ]]
 
           echo "RDS_APP_SECRET_ARN=$DB_SECRET" >> "$GITHUB_ENV"
 
@@ -92,12 +113,34 @@ jobs:
           [[ "$IMAGE_TAG" =~ ^[0-9a-f]{40}$ ]]
 
           for COMPONENT in frontend backend; do
+
             aws ecr describe-images \
               --repository-name "vitmio/$COMPONENT" \
               --image-ids imageTag="$IMAGE_TAG" \
               --query 'imageDetails[0].imageDigest' \
               --output text
+
           done
+
+      - name: Verify ECS Cluster
+        run: |
+          STATUS=$(aws ecs describe-clusters \
+            --clusters "$ECS_CLUSTER_NAME" \
+            --query 'clusters[0].status' \
+            --output text)
+
+          test "$STATUS" = "ACTIVE"
+
+          aws ecs describe-clusters \
+            --clusters "$ECS_CLUSTER_NAME" \
+            --query 'clusters[].{
+              Cluster:clusterName,
+              Status:status,
+              Instances:registeredContainerInstancesCount,
+              Running:runningTasksCount,
+              Pending:pendingTasksCount
+            }' \
+            --output table
 
       - name: Install Template Dependencies
         run: |
@@ -118,6 +161,8 @@ jobs:
               --query OperationId \
               --output text)
 
+            STATUS=""
+
             for attempt in {1..60}; do
 
               STATUS=$(aws servicediscovery get-operation \
@@ -135,12 +180,16 @@ jobs:
               fi
 
               sleep 10
+
             done
+
+            test "$STATUS" = "SUCCESS"
 
             NAMESPACE_ID=$(aws servicediscovery get-operation \
               --operation-id "$OPERATION_ID" \
               --query 'Operation.Targets.NAMESPACE' \
               --output text)
+
           fi
 
           [[ "$NAMESPACE_ID" == ns-* ]]
@@ -174,33 +223,89 @@ jobs:
               --cli-input-json file:///tmp/service-discovery.json \
               --query Service.Arn \
               --output text)
+
           fi
+
+          [[ "$SERVICE_ARN" == arn:* ]]
 
           echo "CLOUD_MAP_SERVICE_ARN=$SERVICE_ARN" >> "$GITHUB_ENV"
 
-      - name: Register Backend Task Definition
+      - name: Register Or Reuse Task Definitions
         run: |
-          envsubst < ecs/backend-task-definition.json \
-            > /tmp/backend-task.json
+          for COMPONENT in backend frontend; do
 
-          TASK_ARN=$(aws ecs register-task-definition \
-            --cli-input-json file:///tmp/backend-task.json \
-            --query taskDefinition.taskDefinitionArn \
-            --output text)
+            envsubst < "ecs/$COMPONENT-task-definition.json" \
+              > "/tmp/$COMPONENT-task.json"
 
-          echo "BACKEND_TASK_DEFINITION_ARN=$TASK_ARN" >> "$GITHUB_ENV"
+            jq -e . "/tmp/$COMPONENT-task.json" > /dev/null
 
-      - name: Register Frontend Task Definition
-        run: |
-          envsubst < ecs/frontend-task-definition.json \
-            > /tmp/frontend-task.json
+            CURRENT_ARN=$(aws ecs describe-services \
+              --cluster "$ECS_CLUSTER_NAME" \
+              --services "vitmio-$COMPONENT-service" \
+              --query 'services[?status==`ACTIVE`].taskDefinition | [0]' \
+              --output text)
 
-          TASK_ARN=$(aws ecs register-task-definition \
-            --cli-input-json file:///tmp/frontend-task.json \
-            --query taskDefinition.taskDefinitionArn \
-            --output text)
+            TASK_ARN=""
 
-          echo "FRONTEND_TASK_DEFINITION_ARN=$TASK_ARN" >> "$GITHUB_ENV"
+            if [[ "$CURRENT_ARN" == arn:* ]]; then
+
+              aws ecs describe-task-definition \
+                --task-definition "$CURRENT_ARN" \
+                --query taskDefinition \
+                --output json \
+                > "/tmp/$COMPONENT-current.json"
+
+              if jq -e \
+                --slurpfile desired "/tmp/$COMPONENT-task.json" '
+                  def matches($wanted):
+                    . as $actual |
+                    if ($wanted | type) == "object" then
+                      if ($actual | type) != "object" then false
+                      else
+                        all($wanted | keys_unsorted[];
+                          . as $key |
+                          ($actual[$key] | matches($wanted[$key])))
+                      end
+                    elif ($wanted | type) == "array" then
+                      if ($actual | type) != "array" then false
+                      else
+                        (($actual | length) == ($wanted | length))
+                        and all(range(0; $wanted | length);
+                          . as $i |
+                          ($actual[$i] | matches($wanted[$i])))
+                      end
+                    else
+                      $actual == $wanted
+                    end;
+
+                  matches($desired[0])
+                ' "/tmp/$COMPONENT-current.json" > /dev/null; then
+
+                TASK_ARN="$CURRENT_ARN"
+
+                echo "Reusing Existing $COMPONENT Task Definition"
+
+              fi
+
+            fi
+
+            if [ -z "$TASK_ARN" ]; then
+
+              TASK_ARN=$(aws ecs register-task-definition \
+                --cli-input-json "file:///tmp/$COMPONENT-task.json" \
+                --query taskDefinition.taskDefinitionArn \
+                --output text)
+
+              echo "Registered New $COMPONENT Task Definition"
+
+            fi
+
+            [[ "$TASK_ARN" == arn:* ]]
+
+            echo "${COMPONENT^^}_TASK_DEFINITION_ARN=$TASK_ARN" \
+              >> "$GITHUB_ENV"
+
+          done
 
       - name: Deploy Backend Service
         run: |
@@ -216,7 +321,8 @@ jobs:
               --cluster "$ECS_CLUSTER_NAME" \
               --service vitmio-backend-service \
               --task-definition "$BACKEND_TASK_DEFINITION_ARN" \
-              --force-new-deployment
+              --deployment-configuration \
+                'maximumPercent=100,minimumHealthyPercent=50,deploymentCircuitBreaker={enable=true,rollback=true}'
 
           else
 
@@ -234,6 +340,8 @@ jobs:
             --cluster "$ECS_CLUSTER_NAME" \
             --services vitmio-backend-service
 
+          echo "Backend Service Is Stable"
+
       - name: Deploy Frontend Service
         run: |
           STATUS=$(aws ecs describe-services \
@@ -248,7 +356,8 @@ jobs:
               --cluster "$ECS_CLUSTER_NAME" \
               --service vitmio-frontend-service \
               --task-definition "$FRONTEND_TASK_DEFINITION_ARN" \
-              --force-new-deployment
+              --deployment-configuration \
+                'maximumPercent=100,minimumHealthyPercent=50,deploymentCircuitBreaker={enable=true,rollback=true}'
 
           else
 
@@ -266,6 +375,8 @@ jobs:
             --cluster "$ECS_CLUSTER_NAME" \
             --services vitmio-frontend-service
 
+          echo "Frontend Service Is Stable"
+
       - name: Verify Deployed Task Definitions
         run: |
           for COMPONENT in backend frontend; do
@@ -276,18 +387,112 @@ jobs:
               EXPECTED="$FRONTEND_TASK_DEFINITION_ARN"
             fi
 
-            ACTUAL=$(aws ecs describe-services \
+            aws ecs describe-services \
               --cluster "$ECS_CLUSTER_NAME" \
               --services "vitmio-$COMPONENT-service" \
-              --query 'services[0].taskDefinition' \
-              --output text)
+              --output json |
+              jq -e --arg expected "$EXPECTED" '
+                .services[0] |
+                .status == "ACTIVE" and
+                .taskDefinition == $expected and
+                .desiredCount == 2 and
+                .runningCount == .desiredCount and
+                .pendingCount == 0 and
+                (.deployments | length == 1) and
+                .deployments[0].rolloutState == "COMPLETED"
+              '
 
-            test "$ACTUAL" = "$EXPECTED"
+            echo "$COMPONENT Deployment Verified Successfully"
+
           done
 
-      - name: Display Application URL
+      - name: Verify ALB Target Health
+        run: |
+          for attempt in {1..30}; do
+
+            TARGETS=$(aws elbv2 describe-target-health \
+              --target-group-arn "$BLUE_TARGET_GROUP_ARN" \
+              --output json)
+
+            if echo "$TARGETS" | jq -e '
+              [.TargetHealthDescriptions[] |
+                select(.TargetHealth.State == "healthy")] |
+              length >= 2
+            ' > /dev/null; then
+
+              echo "Both ALB Targets Are Healthy"
+              exit 0
+
+            fi
+
+            echo "Waiting For Healthy ALB Targets"
+            sleep 10
+
+          done
+
+          echo "ALB Target Health Verification Failed"
+          exit 1
+
+      - name: Verify Application And Display URL
         working-directory: terraform
         run: |
           URL=$(terraform output -raw alb_url)
+          URL="${URL%/}"
+
+          echo "Verifying Frontend"
+
+          curl --fail --silent --show-error \
+            --retry 5 --retry-delay 10 \
+            --connect-timeout 10 --max-time 30 \
+            "$URL/" > /dev/null
+
+          echo "Verifying Backend And Database"
+
+          curl --fail --silent --show-error \
+            --retry 5 --retry-delay 10 \
+            --connect-timeout 10 --max-time 30 \
+            "$URL/api/health" |
+            jq -e '.ok == true'
+
+          echo "Verifying Products API"
+
+          curl --fail --silent --show-error \
+            --retry 5 --retry-delay 10 \
+            --connect-timeout 10 --max-time 30 \
+            "$URL/api/products" |
+            jq -e 'type == "array" and length > 0'
+
+          echo "Vitmio Deployment Verified Successfully"
           echo "Vitmio Application URL: $URL"
-          curl --fail --retry 5 --retry-delay 10 "$URL"
+
+          {
+            echo "## Amazon ECS Deployment Successful"
+            echo ""
+            echo "| Component | Status |"
+            echo "|---|---|"
+            echo "| Backend | Stable |"
+            echo "| Frontend | Stable |"
+            echo "| ALB Targets | Healthy |"
+            echo "| Database Connectivity | Verified |"
+            echo "| Products API | Verified |"
+            echo ""
+            echo "**Image Tag:** $IMAGE_TAG"
+            echo ""
+            echo "**Application URL:** $URL"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Display ECS Diagnostics On Failure
+        if: failure()
+        run: |
+          aws ecs describe-services \
+            --cluster "$ECS_CLUSTER_NAME" \
+            --services vitmio-backend-service vitmio-frontend-service \
+            --query 'services[].{
+              Service:serviceName,
+              Desired:desiredCount,
+              Running:runningCount,
+              Pending:pendingCount,
+              Deployments:deployments,
+              Events:events[0:5]
+            }' \
+            --output json || true

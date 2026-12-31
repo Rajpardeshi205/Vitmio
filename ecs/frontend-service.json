@@ -34,8 +34,8 @@
         "type": "ECS"
     },
     "deploymentConfiguration": {
-        "maximumPercent": 200,
-        "minimumHealthyPercent": 100,
+        "maximumPercent": 100,
+        "minimumHealthyPercent": 50,
         "deploymentCircuitBreaker": {
             "enable": true,
             "rollback": true
