@@ -27,8 +27,11 @@
       csi-secrets-store
       secrets-store-csi-driver/secrets-store-csi-driver
       --namespace kube-system
+      --version 1.6.2
       --set syncSecret.enabled=true
       --set enableSecretRotation=true
+      --set 'tokenRequests[0].audience=sts.amazonaws.com'
+      --set 'tokenRequests[1].audience=pods.eks.amazonaws.com'
       --wait
       --timeout 10m
   become_user: "{{ kubernetes_user }}"
@@ -42,6 +45,7 @@
       secrets-provider-aws
       aws-secrets-manager/secrets-store-csi-driver-provider-aws
       --namespace kube-system
+      --version 4.0.0
       --set secrets-store-csi-driver.install=false
       --wait
       --timeout 10m
@@ -56,3 +60,28 @@
   environment:
     KUBECONFIG: "{{ kubernetes_config }}"
   changed_when: false
+
+- name: Retrieve CSI Driver Token Configuration
+  ansible.builtin.command:
+    cmd: kubectl get csidriver secrets-store.csi.k8s.io -o json
+  become_user: "{{ kubernetes_user }}"
+  environment:
+    KUBECONFIG: "{{ kubernetes_config }}"
+  register: csi_driver_config
+  changed_when: false
+
+- name: Verify CSI Driver Token Audiences
+  ansible.builtin.assert:
+    that:
+      - "'sts.amazonaws.com' in csi_token_audiences"
+      - "'pods.eks.amazonaws.com' in csi_token_audiences"
+    success_msg: "CSI Driver Token Audiences Configured Successfully"
+    fail_msg: "Required CSI Driver Token Audiences Are Missing"
+  vars:
+    csi_token_audiences: >-
+      {{
+        (csi_driver_config.stdout | from_json).spec.tokenRequests
+        | default([])
+        | map(attribute='audience')
+        | list
+      }}
