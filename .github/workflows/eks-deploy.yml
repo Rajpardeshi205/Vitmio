@@ -21,11 +21,17 @@ jobs:
     name: Deploy Vitmio To EKS
     runs-on: ubuntu-latest
     if: github.ref == 'refs/heads/main'
+    timeout-minutes: 45
+
+    defaults:
+      run:
+        shell: bash
 
     env:
       AWS_REGION: ${{ vars.AWS_REGION }}
       EKS_CLUSTER_NAME: ${{ vars.EKS_CLUSTER_NAME }}
       IMAGE_TAG: ${{ inputs.image_tag }}
+      AWS_PAGER: ""
 
     steps:
       - name: Checkout Repository
@@ -36,7 +42,19 @@ jobs:
         with:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION }}
-          allowed-account-ids: ${{ vars.AWS_ACCOUNT_ID }}
+
+      - name: Verify AWS Account
+        env:
+          EXPECTED_ACCOUNT: ${{ vars.AWS_ACCOUNT_ID }}
+        run: |
+          ACTUAL_ACCOUNT=$(aws sts get-caller-identity \
+            --query Account \
+            --output text)
+
+          test -n "$EXPECTED_ACCOUNT"
+          test "$ACTUAL_ACCOUNT" = "$EXPECTED_ACCOUNT"
+
+          echo "AWS Account Verified Successfully"
 
       - name: Setup Terraform
         uses: hashicorp/setup-terraform@v3
@@ -60,35 +78,61 @@ jobs:
           do
             KEY="${pair%%:*}"
             OUTPUT="${pair#*:}"
+
             VALUE=$(terraform output -raw "$OUTPUT")
 
+            if [[ -z "$VALUE" || "$VALUE" == "null" ]]; then
+              echo "Missing Terraform Output: $OUTPUT"
+              exit 1
+            fi
+
             echo "$KEY=$VALUE" >> "$GITHUB_ENV"
+
+            echo "$KEY Retrieved Successfully"
           done
 
       - name: Retrieve Secret ARNs
         run: |
-          mkdir -p /tmp/vitmio-manifests
+          RDS_APP_SECRET_ARN=$(aws secretsmanager describe-secret \
+            --secret-id vitmio/database/application \
+            --query ARN \
+            --output text)
 
-          for FILE in kubernetes/*.yml; do
+          [[ "$RDS_APP_SECRET_ARN" == arn:aws:secretsmanager:* ]]
 
-            envsubst \
-              '${FRONTEND_ECR_URL} ${BACKEND_ECR_URL} ${IMAGE_TAG} ${RDS_ADDRESS} ${S3_BUCKET_NAME} ${RDS_APP_SECRET_ARN}' \
-              < "$FILE" \
-              > "/tmp/vitmio-manifests/$(basename "$FILE")"
+          echo "RDS_APP_SECRET_ARN=$RDS_APP_SECRET_ARN" >> "$GITHUB_ENV"
 
-          done
+          echo "RDS Application Secret ARN Retrieved Successfully"
 
       - name: Verify Docker Images
         run: |
           [[ "$IMAGE_TAG" =~ ^[0-9a-f]{40}$ ]]
 
           for COMPONENT in frontend backend; do
-            aws ecr describe-images \
+
+            DIGEST=$(aws ecr describe-images \
               --repository-name "vitmio/$COMPONENT" \
               --image-ids imageTag="$IMAGE_TAG" \
               --query 'imageDetails[0].imageDigest' \
-              --output text
+              --output text)
+
+            [[ "$DIGEST" == sha256:* ]]
+
+            echo "$COMPONENT Image Verified Successfully"
+            echo "Image Digest: $DIGEST"
+
           done
+
+      - name: Verify EKS Cluster
+        run: |
+          STATUS=$(aws eks describe-cluster \
+            --name "$EKS_CLUSTER_NAME" \
+            --query cluster.status \
+            --output text)
+
+          test "$STATUS" = "ACTIVE"
+
+          echo "EKS Cluster Is Active"
 
       - name: Install Template Dependencies
         run: |
@@ -97,6 +141,15 @@ jobs:
 
       - name: Render Kubernetes Manifests
         run: |
+          set -euo pipefail
+
+          : "${FRONTEND_ECR_URL:?Missing Frontend ECR URL}"
+          : "${BACKEND_ECR_URL:?Missing Backend ECR URL}"
+          : "${IMAGE_TAG:?Missing Image Tag}"
+          : "${RDS_ADDRESS:?Missing RDS Address}"
+          : "${S3_BUCKET_NAME:?Missing S3 Bucket Name}"
+          : "${RDS_APP_SECRET_ARN:?Missing RDS Secret ARN}"
+
           mkdir -p /tmp/vitmio-manifests
 
           for FILE in kubernetes/*.yml; do
@@ -106,12 +159,16 @@ jobs:
               < "$FILE" \
               > "/tmp/vitmio-manifests/$(basename "$FILE")"
 
+            echo "Rendered $(basename "$FILE") Successfully"
+
           done
 
           if grep -R -n '\${' /tmp/vitmio-manifests; then
             echo "Unresolved Manifest Variables"
             exit 1
           fi
+
+          echo "All Kubernetes Manifests Rendered Successfully"
 
       - name: Prepare Deployment Script
         run: |
@@ -125,24 +182,70 @@ jobs:
 
           cd "$(dirname "$0")"
 
+          diagnostics() {
+            echo "Displaying Kubernetes Deployment Diagnostics"
+
+            kubectl get pods,svc,ingress,hpa \
+              -n vitmio -o wide || true
+
+            kubectl get events \
+              -n vitmio \
+              --sort-by=.metadata.creationTimestamp || true
+
+            kubectl describe pods \
+              -n vitmio || true
+          }
+
+          trap diagnostics ERR
+
+          echo "Verifying EKS Worker Nodes"
+
           kubectl get nodes
+
+          kubectl wait \
+            --for=condition=Ready \
+            nodes \
+            --all \
+            --timeout=120s
+
+          echo "Verifying AWS Load Balancer Controller"
 
           kubectl rollout status \
             deployment/aws-load-balancer-controller \
             -n kube-system \
             --timeout=300s
 
+          echo "Verifying Secrets Store CSI Driver"
+
           kubectl get csidriver secrets-store.csi.k8s.io
+
+          echo "Verifying Metrics Server"
 
           kubectl get --raw \
             /apis/metrics.k8s.io/v1beta1/nodes \
             > /dev/null
 
+          echo "Creating Vitmio Namespace"
+
           kubectl apply -f namespace.yml
+
+          echo "Validating Kubernetes Manifests"
+
+          for FILE in *.yml; do
+            kubectl apply \
+              --dry-run=server \
+              -f "$FILE" > /dev/null
+          done
+
+          echo "All Kubernetes Manifests Validated Successfully"
+
+          echo "Applying Application Configuration"
 
           kubectl apply -f configmap.yml
           kubectl apply -f service-account.yml
           kubectl apply -f secret-provider-class.yml
+
+          echo "Deploying Backend Application"
 
           kubectl apply -f backend-service.yml
           kubectl apply -f backend-deployment.yml
@@ -152,6 +255,10 @@ jobs:
             -n vitmio \
             --timeout=600s
 
+          echo "Backend Deployment Successful"
+
+          echo "Deploying Frontend Application"
+
           kubectl apply -f frontend-service.yml
           kubectl apply -f frontend-deployment.yml
 
@@ -160,12 +267,23 @@ jobs:
             -n vitmio \
             --timeout=600s
 
+          echo "Frontend Deployment Successful"
+
+          echo "Creating Application Ingress"
+
           kubectl apply -f ingress.yml
+
+          echo "Configuring Horizontal Pod Autoscalers"
 
           kubectl apply -f backend-hpa.yml
           kubectl apply -f frontend-hpa.yml
 
-          kubectl get pods,svc,ingress,hpa -n vitmio
+          echo "Displaying Kubernetes Resources"
+
+          kubectl get pods,svc,ingress,hpa \
+            -n vitmio -o wide
+
+          echo "Vitmio Kubernetes Deployment Completed Successfully"
 
           EOF
 
@@ -180,6 +298,8 @@ jobs:
             /tmp/vitmio-deployment.tar.gz)
 
           echo "DEPLOYMENT_PACKAGE=$PACKAGE" >> "$GITHUB_ENV"
+
+          echo "Deployment Package Created Successfully"
 
       - name: Deploy Through AWS SSM
         id: ssm-deploy
@@ -208,13 +328,19 @@ jobs:
             --query Command.CommandId \
             --output text)
 
+          test -n "$COMMAND_ID"
+          test "$COMMAND_ID" != "None"
+
           echo "command_id=$COMMAND_ID" >> "$GITHUB_OUTPUT"
+
+          echo "SSM Deployment Command Submitted"
+          echo "Command ID: $COMMAND_ID"
 
       - name: Wait For EKS Deployment
         env:
           COMMAND_ID: ${{ steps.ssm-deploy.outputs.command_id }}
         run: |
-          for attempt in {1..180}; do
+          for attempt in {1..190}; do
 
             STATUS=$(aws ssm get-command-invocation \
               --command-id "$COMMAND_ID" \
@@ -222,30 +348,59 @@ jobs:
               --query Status \
               --output text 2>/dev/null || true)
 
-            echo "Deployment Status: $STATUS"
+            echo "Attempt $attempt/190 - Deployment Status: $STATUS"
 
             case "$STATUS" in
               Success)
+
                 aws ssm get-command-invocation \
                   --command-id "$COMMAND_ID" \
                   --instance-id "$BASTION_INSTANCE_ID" \
                   --query StandardOutputContent \
                   --output text
+
+                echo "EKS Deployment Command Completed Successfully"
+
                 exit 0
                 ;;
 
               Failed|Cancelled|TimedOut|Cancelling)
+
                 aws ssm get-command-invocation \
                   --command-id "$COMMAND_ID" \
                   --instance-id "$BASTION_INSTANCE_ID" \
                   --query '{Output:StandardOutputContent,Error:StandardErrorContent}' \
                   --output json
+
                 exit 1
                 ;;
             esac
 
             sleep 10
+
           done
 
           echo "Deployment Timed Out"
+
           exit 1
+
+      - name: Display Deployment Summary
+        run: |
+          {
+            echo "## Amazon EKS Deployment"
+            echo ""
+            echo "| Component | Status |"
+            echo "|---|---|"
+            echo "| EKS Cluster | Active |"
+            echo "| Kubernetes Manifests | Applied |"
+            echo "| Backend Deployment | Completed |"
+            echo "| Frontend Deployment | Completed |"
+            echo "| Ingress | Applied |"
+            echo "| Horizontal Pod Autoscalers | Applied |"
+            echo ""
+            echo "**Cluster:** $EKS_CLUSTER_NAME"
+            echo ""
+            echo "**Image Tag:** $IMAGE_TAG"
+            echo ""
+            echo "Public ALB And Application Verification Pending."
+          } >> "$GITHUB_STEP_SUMMARY"
