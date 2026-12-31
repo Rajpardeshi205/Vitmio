@@ -389,11 +389,16 @@ jobs:
               EXPECTED="$FRONTEND_TASK_DEFINITION_ARN"
             fi
 
-            aws ecs describe-services \
-              --cluster "$ECS_CLUSTER_NAME" \
-              --services "vitmio-$COMPONENT-service" \
-              --output json |
-              jq -e --arg expected "$EXPECTED" '
+            VERIFIED=false
+
+            for attempt in {1..60}; do
+
+              SERVICE=$(aws ecs describe-services \
+                --cluster "$ECS_CLUSTER_NAME" \
+                --services "vitmio-$COMPONENT-service" \
+                --output json)
+
+              if echo "$SERVICE" | jq -e --arg expected "$EXPECTED" '
                 .services[0] |
                 .status == "ACTIVE" and
                 .taskDefinition == $expected and
@@ -402,9 +407,46 @@ jobs:
                 .pendingCount == 0 and
                 (.deployments | length == 1) and
                 .deployments[0].rolloutState == "COMPLETED"
+              ' > /dev/null; then
+
+                VERIFIED=true
+
+                echo "$COMPONENT Deployment Verified Successfully"
+
+                break
+
+              fi
+
+              echo "Waiting For $COMPONENT Deployment: Attempt $attempt/60"
+
+              echo "$SERVICE" | jq '
+                .services[0] | {
+                  taskDefinition,
+                  desiredCount,
+                  runningCount,
+                  pendingCount,
+                  deployments: [
+                    .deployments[] | {
+                      taskDefinition,
+                      status,
+                      rolloutState,
+                      rolloutStateReason
+                    }
+                  ]
+                }
               '
 
-            echo "$COMPONENT Deployment Verified Successfully"
+              sleep 10
+
+            done
+
+            if [ "$VERIFIED" != "true" ]; then
+
+              echo "$COMPONENT Deployment Verification Failed"
+
+              exit 1
+
+            fi
 
           done
 
