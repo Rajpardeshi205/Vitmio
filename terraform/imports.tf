@@ -759,3 +759,8 @@ import {
   to = module.security_groups.aws_vpc_security_group_egress_rule.alb_all_outbound
   id = "sgr-061ef993ac6d08eb0"
 }
+
+import {
+  to = module.ecs.aws_ecs_capacity_provider.main
+  id = "arn:aws:ecs:us-east-1:594650680682:capacity-provider/vitmio-ecs-capacity-provider"
+}
