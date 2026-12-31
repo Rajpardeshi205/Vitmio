@@ -197,3 +197,38 @@ resource "aws_iam_role_policy" "bastion_alb_health" {
     ]
   })
 }
+
+# Application Secrets Access Policy
+
+resource "aws_iam_policy" "application_secrets" {
+  name        = "vitmio-application-secrets-policy"
+  description = "Allow Vitmio Application To Retrieve Secrets"
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+
+    Statement = [
+      {
+        Sid    = "ReadApplicationSecrets"
+        Effect = "Allow"
+
+        Action = [
+          "secretsmanager:GetSecretValue",
+          "secretsmanager:DescribeSecret"
+        ]
+
+        Resource = [
+          "arn:aws:secretsmanager:us-east-1:594650680682:secret:vitmio/database/application-??????",
+          "arn:aws:secretsmanager:us-east-1:594650680682:secret:vitmio/application/secrets-??????"
+        ]
+      }
+    ]
+  })
+}
+
+# Attach Secrets Policy To ECS Execution Role
+
+resource "aws_iam_role_policy_attachment" "ecs_execution_secrets" {
+  role       = aws_iam_role.ecs_execution.name
+  policy_arn = aws_iam_policy.application_secrets.arn
+}

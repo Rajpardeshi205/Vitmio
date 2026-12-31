@@ -43,3 +43,8 @@ output "s3_access_policy_arn" {
 output "bastion_role_arn" {
   value = aws_iam_role.bastion.arn
 }
+
+output "application_secrets_policy_arn" {
+  description = "Application Secrets IAM Policy ARN"
+  value       = aws_iam_policy.application_secrets.arn
+}
