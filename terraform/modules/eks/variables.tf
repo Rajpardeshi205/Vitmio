@@ -28,7 +28,7 @@ variable "admin_cidr" {
 
 variable "instance_types" {
   type    = list(string)
-  default = ["t3.medium"]
+  default = ["c7i-flex.large"]
 }
 
 variable "min_size" {

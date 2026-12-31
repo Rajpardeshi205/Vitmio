@@ -8,7 +8,7 @@ variable "ecs_cluster_name" {
 
 variable "instance_type" {
   type    = string
-  default = "t3.medium"
+  default = "c7i-flex.large"
 }
 
 variable "private_app_subnet_ids" {

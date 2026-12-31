@@ -39,7 +39,7 @@ variable "ecs_cluster_name" {
 
 variable "ecs_instance_type" {
   type    = string
-  default = "t3.medium"
+  default = "c7i-flex.large"
 }
 
 variable "ecs_min_size" {
@@ -64,7 +64,7 @@ variable "eks_cluster_name" {
 
 variable "eks_instance_types" {
   type    = list(string)
-  default = ["t3.medium"]
+  default = ["c7i-flex.large"]
 }
 
 variable "eks_min_size" {
