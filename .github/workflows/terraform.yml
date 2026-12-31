@@ -9,6 +9,7 @@ on:
         default: "plan"
         type: choice
         options:
+          - import
           - plan
           - apply
 
@@ -24,6 +25,7 @@ jobs:
   terraform:
     name: Terraform AWS Infrastructure
     runs-on: ubuntu-latest
+    timeout-minutes: 180
 
     if: github.ref == 'refs/heads/main'
 
@@ -45,41 +47,27 @@ jobs:
       TF_VAR_db_instance_class: db.t4g.micro
       TF_VAR_ebs_volume_size: "10"
 
+      TF_VAR_ecs_instance_type: c7i-flex.large
       TF_VAR_ecs_min_size: "0"
       TF_VAR_ecs_desired_capacity: "0"
       TF_VAR_ecs_max_size: "4"
 
+      TF_VAR_eks_instance_types: '["m7i-flex.large"]'
       TF_VAR_eks_min_size: "1"
       TF_VAR_eks_desired_size: "2"
       TF_VAR_eks_max_size: "4"
 
+      TF_STATE_BUCKET: vitmio-terraform-state-raj-2026
+      TF_STATE_KEY: vitmio/terraform.tfstate
+      EXPECTED_IMPORT_COUNT: "104"
+
     steps:
+      # Checkout Repository
+
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      # Temporary OIDC Debugging Step
-      - name: Debug OIDC Claims
-        shell: bash
-        run: |
-          TOKEN=$(curl -fsS \
-            -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
-            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=sts.amazonaws.com" \
-            | jq -er '.value')
-
-          echo "::add-mask::$TOKEN"
-
-          TOKEN="$TOKEN" python3 - <<'PY'
-          import os
-          import json
-          import base64
-
-          payload = os.environ["TOKEN"].split(".")[1]
-          payload += "=" * (-len(payload) % 4)
-          claims = json.loads(base64.urlsafe_b64decode(payload))
-
-          for key in ["sub", "aud", "iss", "repository", "ref"]:
-              print(f"{key}: {claims.get(key)}")
-          PY
+      # Configure AWS Credentials
 
       - name: Configure AWS Credentials
         uses: aws-actions/configure-aws-credentials@v4
@@ -87,6 +75,8 @@ jobs:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION }}
           retry-max-attempts: 3
+
+      # Verify AWS Account
 
       - name: Verify AWS Account
         env:
@@ -102,11 +92,15 @@ jobs:
 
           echo "AWS Account Verified"
 
+      # Setup Terraform
+
       - name: Setup Terraform
         uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: "1.13.5"
           terraform_wrapper: false
+
+      # Create SSH Public Key
 
       - name: Create SSH Public Key File
         env:
@@ -122,18 +116,237 @@ jobs:
 
           echo "TF_VAR_public_key_path=$KEY_PATH" >> "$GITHUB_ENV"
 
+      # Verify Remote Backend
+
+      - name: Verify Remote Backend
+        run: |
+          test -f backend.tf
+          test -f imports.tf
+
+          grep -q 'backend "s3"' backend.tf
+          grep -Fq "$TF_STATE_BUCKET" backend.tf
+          grep -Fq "$TF_STATE_KEY" backend.tf
+          grep -Eq 'use_lockfile\s*=\s*true' backend.tf
+
+          aws s3api head-bucket \
+            --bucket "$TF_STATE_BUCKET"
+
+          VERSIONING=$(aws s3api get-bucket-versioning \
+            --bucket "$TF_STATE_BUCKET" \
+            --query Status \
+            --output text)
+
+          if [ "$VERSIONING" != "Enabled" ]; then
+            echo "State Bucket Versioning Is Not Enabled"
+            exit 1
+          fi
+
+          echo "Remote Backend Verified"
+
+      # Terraform Initialization
+
       - name: Terraform Init
-        run: terraform init -input=false
+        run: |
+          terraform init \
+            -input=false \
+            -reconfigure
+
+      # Terraform Validation
 
       - name: Terraform Validate
         run: terraform validate
+
+      # Import Existing AWS Resources
+
+      - name: Recover Terraform State
+        if: inputs.action == 'import'
+        shell: bash
+        run: |
+          python3 <<'PYTHON'
+          import os
+          import pathlib
+          import re
+          import subprocess
+
+          expected_count = int(
+              os.environ["EXPECTED_IMPORT_COUNT"]
+          )
+
+          content = pathlib.Path("imports.tf").read_text()
+
+          pattern = (
+              r'(?m)^\s*import\s*\{\s*'
+              r'to\s*=\s*([^\n]+)\s*'
+              r'id\s*=\s*"([^"\n]+)"\s*\}'
+          )
+
+          imports = [
+              (address.strip(), resource_id)
+              for address, resource_id
+              in re.findall(pattern, content)
+          ]
+
+          if len(imports) != expected_count:
+              raise SystemExit(
+                  f"Expected {expected_count} imports, "
+                  f"found {len(imports)}"
+              )
+
+          addresses = [
+              address for address, _ in imports
+          ]
+
+          if len(addresses) != len(set(addresses)):
+              raise SystemExit(
+                  "Duplicate import addresses detected"
+              )
+
+          def state_addresses():
+              result = subprocess.run(
+                  ["terraform", "state", "list"],
+                  capture_output=True,
+                  text=True
+              )
+
+              if result.returncode != 0:
+                  if "No state file was found" in result.stderr:
+                      return set()
+
+                  raise SystemExit(result.stderr)
+
+              return set(result.stdout.splitlines())
+
+          existing = state_addresses()
+
+          for index, (address, resource_id) in enumerate(
+              imports, 1
+          ):
+              print(
+                  f"[{index}/{expected_count}] {address}",
+                  flush=True
+              )
+
+              if address in existing:
+                  print(
+                      "Already in state. Skipping.",
+                      flush=True
+                  )
+                  continue
+
+              subprocess.run(
+                  [
+                      "terraform",
+                      "import",
+                      "-input=false",
+                      "-lock-timeout=5m",
+                      "-no-color",
+                      address,
+                      resource_id
+                  ],
+                  check=True
+              )
+
+              existing.add(address)
+
+          recovered = state_addresses()
+          missing = set(addresses) - recovered
+
+          if missing:
+              raise SystemExit(
+                  f"Missing resources: {sorted(missing)}"
+              )
+
+          print(
+              f"All {expected_count} expected "
+              "resources are present in state."
+          )
+          PYTHON
+
+      # Verify Remote State
+
+      - name: Verify Remote State
+        run: |
+          aws s3api head-object \
+            --bucket "$TF_STATE_BUCKET" \
+            --key "$TF_STATE_KEY" \
+            --query '{Size:ContentLength,Version:VersionId,Modified:LastModified}'
+
+          terraform state list
+
+          echo "Total Resources In State:"
+          terraform state list | wc -l
+
+      # Protect Against Incomplete State Recovery
+
+      - name: Verify State Recovery Completeness
+        shell: bash
+        run: |
+          python3 <<'PYTHON'
+          import os
+          import pathlib
+          import re
+          import subprocess
+
+          expected_count = int(
+              os.environ["EXPECTED_IMPORT_COUNT"]
+          )
+
+          content = pathlib.Path("imports.tf").read_text()
+
+          addresses = re.findall(
+              r'(?m)^\s*to\s*=\s*([^\n]+)',
+              content
+          )
+
+          expected = {
+              address.strip()
+              for address in addresses
+          }
+
+          if (
+              len(addresses) != expected_count
+              or len(expected) != expected_count
+          ):
+              raise SystemExit(
+                  "Incorrect or duplicate import addresses"
+              )
+
+          result = subprocess.run(
+              ["terraform", "state", "list"],
+              capture_output=True,
+              text=True,
+              check=True
+          )
+
+          actual = set(result.stdout.splitlines())
+
+          missing = expected - actual
+
+          if missing:
+              print("State recovery is incomplete.")
+
+              for address in sorted(missing):
+                  print(f"Missing: {address}")
+
+              raise SystemExit(1)
+
+          print(
+              f"All {expected_count} expected "
+              "resource addresses verified."
+          )
+          PYTHON
+
+      # Terraform Plan
 
       - name: Terraform Plan
         run: |
           terraform plan \
             -input=false \
             -lock-timeout=5m \
+            -no-color \
             -out=tfplan
+
+      # Terraform Apply
 
       - name: Terraform Apply
         if: inputs.action == 'apply'
@@ -141,7 +354,10 @@ jobs:
           terraform apply \
             -input=false \
             -lock-timeout=5m \
+            -no-color \
             tfplan
+
+      # Remove Temporary Files
 
       - name: Remove Temporary Files
         if: always()
