@@ -33,7 +33,7 @@ resource "aws_db_instance" "main" {
   publicly_accessible = false
   multi_az            = var.multi_az
 
-  backup_retention_period = 7
+  backup_retention_period = 1
 
   auto_minor_version_upgrade = true
 
