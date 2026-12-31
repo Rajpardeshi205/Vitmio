@@ -1,0 +1,493 @@
+name: Destroy Vitmio Infrastructure
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: "Type DESTROY-VITMIO To Confirm"
+        required: true
+        type: string
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: vitmio-terraform
+  cancel-in-progress: false
+
+jobs:
+  destroy:
+    name: Destroy Vitmio AWS Infrastructure
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+
+    if: github.ref == 'refs/heads/main'
+
+    defaults:
+      run:
+        working-directory: terraform
+        shell: bash
+
+    env:
+      AWS_REGION: us-east-1
+      AWS_PAGER: ""
+
+      ECS_CLUSTER: vitmio-ecs-cluster
+      EKS_CLUSTER: vitmio-eks-cluster
+
+      TF_IN_AUTOMATION: "true"
+      TF_INPUT: "false"
+
+      TF_STATE_BUCKET: vitmio-terraform-state-raj-2026
+      TF_STATE_KEY: vitmio/terraform.tfstate
+
+      TF_VAR_admin_cidr: ${{ vars.TF_ADMIN_CIDR }}
+      TF_VAR_bucket_name: ${{ vars.TF_BUCKET_NAME }}
+      TF_VAR_db_name: ${{ vars.TF_DB_NAME }}
+      TF_VAR_db_username: ${{ vars.TF_DB_USERNAME }}
+      TF_VAR_alert_email: ${{ vars.TF_ALERT_EMAIL }}
+
+      TF_VAR_bastion_instance_type: t3.micro
+      TF_VAR_db_instance_class: db.t4g.micro
+      TF_VAR_ebs_volume_size: "10"
+
+      TF_VAR_ecs_instance_type: c7i-flex.large
+      TF_VAR_ecs_min_size: "0"
+      TF_VAR_ecs_desired_capacity: "0"
+      TF_VAR_ecs_max_size: "2"
+
+      TF_VAR_eks_instance_types: '["m7i-flex.large"]'
+      TF_VAR_eks_min_size: "1"
+      TF_VAR_eks_desired_size: "1"
+      TF_VAR_eks_max_size: "1"
+
+    steps:
+      - name: Confirm Destruction
+        env:
+          CONFIRMATION: ${{ inputs.confirmation }}
+        run: |
+          set -euo pipefail
+          test "$CONFIRMATION" = "DESTROY-VITMIO"
+
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Configure AWS Credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: us-east-1
+
+      - name: Verify AWS Account
+        run: |
+          set -euo pipefail
+
+          ACCOUNT=$(aws sts get-caller-identity \
+            --query Account --output text)
+
+          test "$ACCOUNT" = "594650680682"
+          test "$TF_VAR_bucket_name" = "vitmio-product-images-raj-2026"
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.13.5"
+          terraform_wrapper: false
+
+      - name: Create SSH Public Key File
+        env:
+          SSH_PUBLIC_KEY: ${{ vars.BASTION_SSH_PUBLIC_KEY }}
+        run: |
+          set -euo pipefail
+
+          test -n "$SSH_PUBLIC_KEY"
+
+          KEY_PATH="$RUNNER_TEMP/vitmio-key.pub"
+
+          printf '%s\n' "$SSH_PUBLIC_KEY" > "$KEY_PATH"
+
+          echo "TF_VAR_public_key_path=$KEY_PATH" >> "$GITHUB_ENV"
+
+      - name: Verify Remote State
+        run: |
+          set -euo pipefail
+
+          grep -Fq "$TF_STATE_BUCKET" backend.tf
+          grep -Fq "$TF_STATE_KEY" backend.tf
+
+          aws s3api head-object \
+            --bucket "$TF_STATE_BUCKET" \
+            --key "$TF_STATE_KEY" > /dev/null
+
+          test "$(aws s3api get-bucket-versioning \
+            --bucket "$TF_STATE_BUCKET" \
+            --query Status --output text)" = "Enabled"
+
+      - name: Disable Old Import Blocks
+        run: |
+          if [ -f imports.tf ]; then
+            mv imports.tf imports.tf.disabled
+          fi
+
+      - name: Initialize Terraform
+        run: |
+          terraform init -input=false -reconfigure
+          terraform validate
+
+      - name: Retrieve Infrastructure Details
+        run: |
+          set -euo pipefail
+
+          terraform state list
+
+          test "$(terraform output -raw ecs_cluster_name)" = "$ECS_CLUSTER"
+          test "$(terraform output -raw eks_cluster_name)" = "$EKS_CLUSTER"
+
+          echo "BASTION_INSTANCE_ID=$(terraform output -raw bastion_instance_id)" >> "$GITHUB_ENV"
+          echo "VPC_ID=$(terraform output -raw vpc_id)" >> "$GITHUB_ENV"
+          echo "EKS_ENDPOINT=$(terraform output -raw eks_cluster_endpoint)" >> "$GITHUB_ENV"
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install AWS SDK
+        run: pip install boto3
+
+      - name: Remove Application Resources
+        run: |
+          python <<'PYTHON'
+          import boto3
+          import os
+          import time
+          import shlex
+
+          from botocore.exceptions import ClientError
+
+          ecs = boto3.client("ecs")
+          eks = boto3.client("eks")
+          ssm = boto3.client("ssm")
+          elb = boto3.client("elbv2")
+          cloudmap = boto3.client("servicediscovery")
+          route53 = boto3.client("route53")
+          ecr = boto3.client("ecr")
+          s3 = boto3.client("s3")
+
+          cluster = os.environ["ECS_CLUSTER"]
+          eks_cluster = os.environ["EKS_CLUSTER"]
+          bastion = os.environ["BASTION_INSTANCE_ID"]
+          vpc = os.environ["VPC_ID"]
+          endpoint = os.environ["EKS_ENDPOINT"]
+
+          def wait_until(check, timeout=900):
+              deadline = time.monotonic() + timeout
+              while time.monotonic() < deadline:
+                  if check():
+                      return
+                  time.sleep(10)
+              raise RuntimeError("Cleanup Timed Out")
+
+          # Delete EKS Application And Monitoring Resources
+
+          print("Cleaning EKS Resources", flush=True)
+
+          live = eks.describe_cluster(name=eks_cluster)["cluster"]
+          assert live["endpoint"] == endpoint
+
+          script = f"""
+          set -euo pipefail
+
+          test "$(kubectl config view --minify \
+          -o jsonpath='{{.clusters[0].cluster.server}}')" = {shlex.quote(endpoint)}
+
+          kubectl delete ingress --all -n vitmio \
+            --ignore-not-found --timeout=600s
+
+          kubectl delete namespace vitmio monitoring \
+            --ignore-not-found --timeout=600s
+          """
+
+          command = ssm.send_command(
+              InstanceIds=[bastion],
+              DocumentName="AWS-RunShellScript",
+              Parameters={
+                  "commands": [
+                      "sudo -u ubuntu env "
+                      "HOME=/home/ubuntu "
+                      "KUBECONFIG=/home/ubuntu/.kube/config "
+                      "bash -c " + shlex.quote(script)
+                  ],
+                  "executionTimeout": ["1500"]
+              }
+          )["Command"]["CommandId"]
+
+          def ssm_finished():
+              try:
+                  result = ssm.get_command_invocation(
+                      CommandId=command,
+                      InstanceId=bastion
+                  )
+              except ssm.exceptions.InvocationDoesNotExist:
+                  return False
+
+              status = result["Status"]
+
+              if status == "Success":
+                  return True
+
+              if status not in ["Pending", "InProgress", "Delayed"]:
+                  raise RuntimeError(
+                      result.get("StandardErrorContent", status)
+                  )
+
+              return False
+
+          wait_until(ssm_finished, 1600)
+
+          def eks_alb_deleted():
+              for page in elb.get_paginator(
+                  "describe_load_balancers"
+              ).paginate():
+                  for lb in page["LoadBalancers"]:
+                      if (
+                          lb["VpcId"] == vpc
+                          and lb["LoadBalancerName"] == "vitmio-eks-alb"
+                      ):
+                          return False
+              return True
+
+          wait_until(eks_alb_deleted)
+
+          # Delete ECS Blue And Green Services
+
+          print("Cleaning ECS Services", flush=True)
+
+          allowed_services = {
+              "vitmio-backend-service",
+              "vitmio-frontend-service",
+              "vitmio-backend-green-service",
+              "vitmio-frontend-green-service"
+          }
+
+          services = [
+              arn for page in ecs.get_paginator(
+                  "list_services"
+              ).paginate(cluster=cluster)
+              for arn in page["serviceArns"]
+          ]
+
+          for arn in services:
+              assert arn.split("/")[-1] in allowed_services
+
+          for arn in services:
+              ecs.update_service(
+                  cluster=cluster,
+                  service=arn,
+                  desiredCount=0
+              )
+
+          if services:
+              ecs.get_waiter("services_stable").wait(
+                  cluster=cluster,
+                  services=services,
+                  WaiterConfig={"Delay": 15, "MaxAttempts": 80}
+              )
+
+          for arn in services:
+              ecs.delete_service(
+                  cluster=cluster,
+                  service=arn
+              )
+
+          if services:
+              ecs.get_waiter("services_inactive").wait(
+                  cluster=cluster,
+                  services=services,
+                  WaiterConfig={"Delay": 15, "MaxAttempts": 80}
+              )
+
+          def ecs_empty():
+              result = ecs.describe_clusters(clusters=[cluster])
+              current = result["clusters"][0]
+              return (
+                  current["runningTasksCount"] == 0
+                  and current["pendingTasksCount"] == 0
+                  and current["activeServicesCount"] == 0
+              )
+
+          wait_until(ecs_empty)
+
+          # Delete Cloud Map Services And Namespace
+
+          print("Cleaning Cloud Map", flush=True)
+
+          def wait_operation(operation_id):
+              def complete():
+                  operation = cloudmap.get_operation(
+                      OperationId=operation_id
+                  )["Operation"]
+
+                  if operation["Status"] == "FAIL":
+                      raise RuntimeError(operation)
+
+                  return operation["Status"] == "SUCCESS"
+
+              wait_until(complete)
+
+          namespaces = [
+              ns for page in cloudmap.get_paginator(
+                  "list_namespaces"
+              ).paginate()
+              for ns in page["Namespaces"]
+              if ns["Name"] == "vitmio.local"
+              and ns["Type"] == "DNS_PRIVATE"
+          ]
+
+          for ns in namespaces:
+              zone = ns["Properties"]["DnsProperties"]["HostedZoneId"]
+
+              hosted_zone = route53.get_hosted_zone(Id=zone)
+
+              if not any(
+                  entry["VPCId"] == vpc
+                  for entry in hosted_zone["VPCs"]
+              ):
+                  continue
+
+              namespace_id = ns["Id"]
+
+              services = [
+                  service for page in cloudmap.get_paginator(
+                      "list_services"
+                  ).paginate(
+                      Filters=[{
+                          "Name": "NAMESPACE_ID",
+                          "Values": [namespace_id],
+                          "Condition": "EQ"
+                      }]
+                  )
+                  for service in page["Services"]
+              ]
+
+              assert all(
+                  service["Name"] in ["backend", "backend-green"]
+                  for service in services
+              )
+
+              for service in services:
+                  service_id = service["Id"]
+
+                  instances = [
+                      instance for page in cloudmap.get_paginator(
+                          "list_instances"
+                      ).paginate(ServiceId=service_id)
+                      for instance in page["Instances"]
+                  ]
+
+                  for instance in instances:
+                      operation = cloudmap.deregister_instance(
+                          ServiceId=service_id,
+                          InstanceId=instance["Id"]
+                      )
+
+                      wait_operation(operation["OperationId"])
+
+                  cloudmap.delete_service(Id=service_id)
+
+              operation = cloudmap.delete_namespace(Id=namespace_id)
+              wait_operation(operation["OperationId"])
+
+          # Delete ECR Repositories And Images
+
+          print("Cleaning ECR Repositories", flush=True)
+
+          for component in ["frontend", "backend"]:
+              try:
+                  ecr.delete_repository(
+                      repositoryName=f"vitmio/{component}",
+                      force=True
+                  )
+              except ecr.exceptions.RepositoryNotFoundException:
+                  pass
+
+          # Empty Only The Vitmio Product Images Bucket
+
+          print("Cleaning S3 Product Images", flush=True)
+
+          bucket = "vitmio-product-images-raj-2026"
+          owner = "594650680682"
+
+          while True:
+              result = s3.list_object_versions(
+                  Bucket=bucket,
+                  ExpectedBucketOwner=owner
+              )
+
+              objects = [
+                  {
+                      "Key": entry["Key"],
+                      "VersionId": entry["VersionId"]
+                  }
+                  for entry in (
+                      result.get("Versions", [])
+                      + result.get("DeleteMarkers", [])
+                  )
+              ]
+
+              if not objects:
+                  break
+
+              response = s3.delete_objects(
+                  Bucket=bucket,
+                  ExpectedBucketOwner=owner,
+                  Delete={"Objects": objects}
+              )
+
+              if response.get("Errors"):
+                  raise RuntimeError(response["Errors"])
+
+          print("Application Cleanup Completed", flush=True)
+          PYTHON
+
+      - name: Refresh AWS Credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: us-east-1
+
+      - name: Terraform Destroy Plan
+        run: |
+          terraform plan -destroy \
+            -input=false \
+            -lock-timeout=5m \
+            -no-color \
+            -out=destroy.tfplan
+
+      - name: Destroy Infrastructure
+        run: |
+          terraform apply \
+            -input=false \
+            -lock-timeout=5m \
+            -no-color \
+            destroy.tfplan
+
+      - name: Verify Terraform State Is Empty
+        run: |
+          set -euo pipefail
+
+          REMAINING=$(terraform state list)
+
+          if [ -n "$REMAINING" ]; then
+            echo "$REMAINING"
+            exit 1
+          fi
+
+          echo "Terraform Infrastructure Destroyed Successfully"
+
+      - name: Remove Temporary Files
+        if: always()
+        run: |
+          rm -f destroy.tfplan
+          rm -f "$RUNNER_TEMP/vitmio-key.pub"
